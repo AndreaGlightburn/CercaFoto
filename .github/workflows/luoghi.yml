@@ -1,0 +1,24 @@
+name: Dati luoghi (GeoNames)
+on:
+  workflow_dispatch:
+  push:
+    paths: ['strumenti/prepara_luoghi.py', '.github/workflows/luoghi.yml']
+permissions:
+  contents: write
+jobs:
+  prepara:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scarica GeoNames
+        run: |
+          curl -sSfL -o cities1000.zip https://download.geonames.org/export/dump/cities1000.zip
+          curl -sSfL -o admin1CodesASCII.txt https://download.geonames.org/export/dump/admin1CodesASCII.txt
+      - name: Prepara luoghi.tsv.gz
+        run: python3 strumenti/prepara_luoghi.py && ls -la luoghi.tsv.gz && zcat luoghi.tsv.gz | grep -P "\tAbbiategrasso\t|\tMilan\t" | head
+      - name: Pubblica
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete dati-luoghi -y --cleanup-tag || true
+          gh release create dati-luoghi luoghi.tsv.gz --title "Dati luoghi (GeoNames, CC BY 4.0)" --notes "Località con almeno 1000 abitanti da www.geonames.org, per trovare il luogo delle foto senza internet."
