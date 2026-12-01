@@ -47,6 +47,11 @@ data class FotoIdx(
     val durata: Long = 0,
     /** nei risultati raggruppati: tutti i fotogrammi dello stesso video rappresentati da questa voce */
     val momenti: List<Long> = emptyList(),
+    /** metadati: fotocamera (marca e modello), posizione GPS e località più vicina (id GeoNames, 0 = nessuna) */
+    val fotocamera: String = "",
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val luogo: Int = 0,
 ) {
     val testoManuali: String = Testo.normalizza(manuali.joinToString(" "))
     /** immagine da mostrare/analizzare (per i video: il fotogramma salvato) */
@@ -108,6 +113,9 @@ object Db {
             s.execute("CREATE INDEX IF NOT EXISTS foto_video ON foto(video_id)")
             // v4: zone (dettagli) ed esempi a zona dei filtri
             s.execute("CREATE TABLE IF NOT EXISTS zona(foto_id INTEGER PRIMARY KEY, dati BLOB)")
+            // v5: metadati (fotocamera, GPS, località)
+            for (col in listOf("fotocamera TEXT", "lat REAL", "lon REAL", "luogo INTEGER DEFAULT 0", "metaver INTEGER DEFAULT 0"))
+                runCatching { s.execute("ALTER TABLE foto ADD COLUMN $col") }
             s.execute("CREATE TABLE IF NOT EXISTS esempio_zona(id INTEGER PRIMARY KEY AUTOINCREMENT, filtro_id INTEGER, foto_id INTEGER, l REAL, t REAL, r REAL, b REAL, giusto INTEGER, vettore BLOB)")
         }
     }
@@ -244,7 +252,8 @@ object Db {
             if (eta != null) attr.getOrPut(f) { mutableListOf() }.add(VoltoAttr(p, eta, r.getFloat(4), r.getString(5), r.getString(6), r.getFloat(7)))
         }
         val out = ArrayList<FotoIdx>()
-        q("SELECT f.id, f.data, f.nome, f.album, f.volti, f.sorriso, f.colori, f.percorso, f.cartella, f.manuali, f.rimosse, f.etichette, v.percorso, f.tempo, v.durata " +
+        q("SELECT f.id, f.data, f.nome, f.album, f.volti, f.sorriso, f.colori, f.percorso, f.cartella, f.manuali, f.rimosse, f.etichette, v.percorso, f.tempo, v.durata, " +
+            "f.fotocamera, f.lat, f.lon, f.luogo " +
             "FROM foto f LEFT JOIN video v ON v.id = f.video_id ORDER BY f.data DESC") { r ->
             val id = r.getLong(1)
             val rimosse = r.getString(11)?.split(';')?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
@@ -256,6 +265,7 @@ object Db {
                 manuali = r.getString(10)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(),
                 rimosse = rimosse,
                 video = r.getString(13), tempo = r.getLong(14), durata = r.getLong(15),
+                fotocamera = r.getString(16) ?: "", lat = r.getDouble(17).takeIf { !r.wasNull() }, lon = r.getDouble(18).takeIf { !r.wasNull() }, luogo = r.getInt(19),
             )
         }
         return out
@@ -272,6 +282,22 @@ object Db {
         val l = ArrayList<Pair<Long, String>>()
         q("SELECT id, percorso, video_id FROM foto WHERE clip IS NULL ORDER BY data DESC") {
             val id = it.getLong(1); l += id to (if (it.getLong(3) > 0) Percorsi.fotogramma(id).absolutePath else it.getString(2))
+        }
+        return l
+    }
+
+    // ------------------------------------------------------------ metadati
+
+    fun salvaMeta(id: Long, m: Immagini.Meta) {
+        val luogo = if (m.lat != null && m.lon != null) Luoghi.vicino(m.lat, m.lon) else 0
+        u("UPDATE foto SET fotocamera = ?, lat = ?, lon = ?, luogo = ?, metaver = 1 WHERE id = ?", m.fotocamera, m.lat, m.lon, luogo, id)
+    }
+
+    /** foto (e fotogrammi) di cui non sono ancora stati letti i metadati: (id, percorso, video_id) */
+    fun senzaMeta(): List<Triple<Long, String, Long>> {
+        val l = ArrayList<Triple<Long, String, Long>>()
+        q("SELECT f.id, IFNULL(v.percorso, f.percorso), f.video_id FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id > 0 WHERE f.metaver = 0") {
+            l += Triple(it.getLong(1), it.getString(2), it.getLong(3))
         }
         return l
     }

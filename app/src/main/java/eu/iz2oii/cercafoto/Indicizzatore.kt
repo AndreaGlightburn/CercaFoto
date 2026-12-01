@@ -365,6 +365,19 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         } finally { runCatching { mmr.release() } }
     }
 
+    private suspend fun fasemeta(db: Db): Boolean {
+        val l = db.senzaMeta()
+        if (l.isEmpty()) return false
+        val perVideo = HashMap<Uri, Metadati.Meta>()
+        for ((i, x) in l.withIndex()) {
+            if (isStopped) break
+            if (i % 50 == 0) progresso("metadati", i, l.size, "Leggo i metadati ${i + 1} di ${l.size}")
+            val m = x.video?.let { v -> perVideo.getOrPut(v) { Metadati.metaVideo(ctx, v) } } ?: Metadati.meta(ctx, x.uri, x.cartella)
+            runCatching { db.salvaMeta(x.id, m) }
+        }
+        return true
+    }
+
     /** impronta 16x16 in grigi per riconoscere scene uguali */
     private fun firma(b: Bitmap): IntArray {
         val p = Bitmap.createScaledBitmap(b, 16, 16, true)
@@ -508,6 +521,8 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         }
         // 3) Video (solo in carica, salvo diversa impostazione)
         if (!isStopped && fasevideo(db, video, raggiungibili, soloInCarica = true, indici, mappe)) cambiato = true
+        // 4) Metadati (fotocamera, GPS, località): veloci, anche per le foto già indicizzate
+        if (!isStopped && fasemeta(db)) cambiato = true
         if (isStopped) return@withContext Result.success()
         if (!cambiato) { scriviIndici(); return@withContext Result.success() }
         setProgress(workDataOf("fase" to "volti", "fatte" to 0, "totale" to 0))

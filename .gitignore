@@ -8,3 +8,5 @@ desktop/.gradle/
 desktop/src/main/resources/modelli/clip_*.onnx
 desktop/src/main/resources/modelli/vocab.txt
 desktop/strumenti/out/
+app/src/main/resources/luoghi.tsv.gz
+desktop/src/main/resources/luoghi.tsv.gz

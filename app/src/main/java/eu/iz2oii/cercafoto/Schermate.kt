@@ -9,6 +9,7 @@ import android.net.Uri
 import android.util.LruCache
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -250,6 +251,9 @@ fun descriviFiltri(f: Filtri): List<Pair<String, (Filtri) -> Filtri>> = buildLis
     f.abiti?.let { add("Abiti $it" to { x: Filtri -> x.copy(abiti = null) }) }
     f.persone?.let { add((NOMI_PERSONE[it] ?: "") to { x: Filtri -> x.copy(persone = null) }) }
     f.album?.let { add("Cartella: $it" to { x: Filtri -> x.copy(album = null) }) }
+    f.fotocamera?.let { add("Fotocamera: $it" to { x: Filtri -> x.copy(fotocamera = null) }) }
+    f.gps?.let { add((if (it) "Con posizione" else "Senza posizione") to { x: Filtri -> x.copy(gps = null) }) }
+    f.luogo?.let { add("Luogo: ${Luoghi.descrizione(it)?.substringBefore(" (") ?: it}" to { x: Filtri -> x.copy(luogo = null) }) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -282,6 +286,11 @@ fun PannelloFiltri(vm: AppVM, iniziali: Filtri, applica: (Filtri) -> Unit, chiud
                 val elenco = if (tutteCartelle) album else album.take(8)
                 Scelte("Cartella", elenco.map { it.key to "${it.key} (${it.value})" }, f.album) { f = f.copy(album = it) }
                 if (album.size > 8) TextButton({ tutteCartelle = !tutteCartelle }) { Text(if (tutteCartelle) "Meno cartelle" else "Tutte le cartelle (${album.size})") }
+                val camere = remember(foto) { foto.filter { it.fotocamera.isNotBlank() }.groupingBy { it.fotocamera }.eachCount().entries.sortedByDescending { it.value } }
+                if (camere.isNotEmpty()) Scelte("Fotocamera", camere.take(12).map { it.key to "${it.key} (${it.value})" }, f.fotocamera) { f = f.copy(fotocamera = it) }
+                Scelte("Posizione GPS", listOf(true to "Con posizione", false to "Senza posizione"), f.gps) { f = f.copy(gps = it) }
+                val luoghi = remember(foto) { foto.filter { it.luogo != 0 }.groupingBy { it.luogo }.eachCount().entries.sortedByDescending { it.value }.take(20) }
+                if (luoghi.isNotEmpty()) Scelte("Luogo (i più frequenti)", luoghi.map { it.key to "${Luoghi.descrizione(it.key)?.substringBefore(" (")?.substringBefore(",") ?: it.key} (${it.value})" }, f.luogo) { f = f.copy(luogo = it) }
             }
         },
         confirmButton = { TextButton({ applica(f); chiudi() }) { Text("Applica") } },
@@ -438,6 +447,7 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
     val basi = remember { HashMap<Long, ImageBitmap>() }
     var messaggio by remember { mutableStateOf<String?>(null) }
     var lettore by remember { mutableStateOf<Long?>(null) }
+    var metadati by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(stato.settledPage) {
         val id = lista.getOrNull(stato.settledPage)?.id
@@ -555,6 +565,13 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
                 }
                 if (dettagli.isEmpty()) Text("${f.album} · ${f.nome}", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                 for ((k, v) in dettagli) Text("$k: $v", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                if (f.luogo != 0) Luoghi.descrizione(f.luogo)?.let { Text("Luogo: $it", color = Color.White, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold) }
+                Row {
+                    if (f.lat != null && f.lon != null) TextButton({
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${f.lat},${f.lon}?q=${f.lat},${f.lon}"))) }
+                    }) { Text("Apri sulla mappa") }
+                    TextButton({ metadati = true }) { Text("Metadati") }
+                }
                 val nomi = persone.filter { it.id in f.persone }.map { it.nome ?: "persona senza nome" }
                 if (f.volti > 0) Text("Volti: ${f.volti}" + if (nomi.isNotEmpty()) " — ${nomi.joinToString(", ")}" else "", color = Color.White)
                 for (a in f.attr) Text("• " + descriviVolto(a, persone), color = Color.White, style = MaterialTheme.typography.bodySmall)
@@ -601,6 +618,7 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
             }
         }
     }
+    if (metadati) lista.getOrNull(stato.currentPage)?.let { x -> DialogoMetadati(vm, tutte.firstOrNull { it.id == x.id } ?: x) { metadati = false } }
     lettore?.let { ms ->
         lista.getOrNull(stato.currentPage)?.video?.let { v -> LettoreVideo(v, ms) { lettore = null } }
     }
@@ -1200,6 +1218,86 @@ fun DialogoUnioneSelettiva(
     )
 }
 
+/** Tutti i metadati EXIF e modifica dei principali (JPEG, PNG, WebP) */
+@Composable
+fun DialogoMetadati(vm: AppVM, f: FotoIdx, chiudi: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var gruppi by remember { mutableStateOf<List<Pair<String, List<Pair<String, String>>>>?>(null) }
+    var m by remember { mutableStateOf(Metadati.Modificabili()) }
+    var originali by remember { mutableStateOf(Metadati.Modificabili()) }
+    var errore by remember { mutableStateOf<String?>(null) }
+    var salvo by remember { mutableStateOf(false) }
+    val modificabile = Metadati.modificabile(f)
+    LaunchedEffect(f.id) {
+        withContext(Dispatchers.IO) {
+            gruppi = if (f.isVideo) emptyList() else Metadati.completi(ctx, f.uri, f.cartella)
+            if (modificabile) Metadati.leggi(ctx, f).let { m = it; originali = it }
+        }
+    }
+    fun scrivi() {
+        salvo = true
+        scope.launch {
+            errore = withContext(Dispatchers.IO) {
+                runCatching {
+                    val data = Metadati.scrivi(ctx, f, m)
+                    Db.get(ctx).aggiornaDopoMetadati(f.id, data, Metadati.modificata(ctx, f))
+                    Db.get(ctx).salvaMeta(f.id, Metadati.meta(ctx, f.uri, f.cartella))
+                }.exceptionOrNull()?.let { "Non salvato: ${it.message ?: it.javaClass.simpleName}" }
+            }
+            salvo = false
+            if (errore == null) { vm.ricarica(); chiudi() }
+        }
+    }
+    val permesso = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) scrivi() else errore = "Permesso di modifica non concesso"
+    }
+    AlertDialog(
+        onDismissRequest = chiudi,
+        title = { Text("Metadati") },
+        text = {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                if (modificabile) {
+                    Text("Si salva nel file stesso. Lascia vuoto un campo per toglierlo.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(m.data, { m = m.copy(data = it) }, label = { Text("Data e ora (aaaa-mm-gg hh:mm:ss)") }, singleLine = true)
+                    OutlinedTextField(m.lat, { m = m.copy(lat = it) }, label = { Text("Latitudine") }, singleLine = true)
+                    OutlinedTextField(m.lon, { m = m.copy(lon = it) }, label = { Text("Longitudine") }, singleLine = true)
+                    m.lat.replace(',', '.').toDoubleOrNull()?.let { la -> m.lon.replace(',', '.').toDoubleOrNull()?.let { lo ->
+                        Luoghi.descrizione(Luoghi.vicino(la, lo))?.let { Text("→ $it", style = MaterialTheme.typography.bodySmall) } } }
+                    TextButton({ m = m.copy(lat = "", lon = "") }) { Text("Togli posizione") }
+                    OutlinedTextField(m.descrizione, { m = m.copy(descrizione = it) }, label = { Text("Descrizione") })
+                    OutlinedTextField(m.autore, { m = m.copy(autore = it) }, label = { Text("Autore") }, singleLine = true)
+                    OutlinedTextField(m.copyright, { m = m.copy(copyright = it) }, label = { Text("Copyright") }, singleLine = true)
+                    errore?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Button({
+                        errore = Metadati.verifica(m)
+                        if (errore == null) {
+                            // foto della galleria: Android chiede all'utente il permesso di modificarla
+                            val pi = if (f.cartella == null) runCatching { Operazioni.richiestaScrittura(ctx, listOf(f)) }.getOrNull() else null
+                            if (pi != null) permesso.launch(IntentSenderRequest.Builder(pi.intentSender).build()) else scrivi()
+                        }
+                    }, enabled = !salvo && m != originali, modifier = Modifier.padding(vertical = 6.dp)) { Text(if (salvo) "Salvo…" else "Salva nel file") }
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                } else if (!f.isVideo) Text("La modifica è disponibile per JPEG, PNG e WebP.", style = MaterialTheme.typography.bodySmall)
+                val g = gruppi
+                when {
+                    g == null -> CircularProgressIndicator()
+                    g.isEmpty() -> Text(if (f.isVideo) "Per i video sono mostrati solo i dati nei dettagli." else "Nessun metadato EXIF.")
+                    else -> androidx.compose.foundation.text.selection.SelectionContainer {
+                        Column {
+                            for ((nome, tag) in g) {
+                                Text(nome, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                                for ((k, v) in tag) Text("$k: $v", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(chiudi) { Text("Chiudi") } },
+    )
+}
+
 // ---------------------------------------------------------------- INDICE
 
 @Composable
@@ -1284,6 +1382,7 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                         Text("Aggiorno le foto già analizzate (colori, età, capelli, abiti): ${av.fatte} di ${av.totale}")
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
+                    av.attivo && av.fase == "metadati" -> { Text("Leggo i metadati (fotocamera, posizione)… ${av.fatte} di ${av.totale}"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.fase == "portatile" -> { Text("Salvo l'indice sul disco per il PC…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.fase == "video" && av.totale > 0 -> {
                         Text("Analisi video ${av.fatte + 1} di ${av.totale}")
@@ -1399,7 +1498,7 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
 
         OutlinedButton({ confermaAzzera = true }, enabled = !av.attivo) { Text("Rianalizza tutto da capo") }
         Text("Cerca Foto $versione · Pony10", style = MaterialTheme.typography.bodySmall)
-        Text("Modelli: Google ML Kit (on-device), FaceNet (Apache 2.0).", style = MaterialTheme.typography.bodySmall)
+        Text("Modelli: Google ML Kit (on-device), FaceNet (Apache 2.0). Luoghi: GeoNames (CC BY 4.0, geonames.org).", style = MaterialTheme.typography.bodySmall)
     }
 
     if (confermaAzzera) {

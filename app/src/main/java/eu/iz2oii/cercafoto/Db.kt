@@ -42,6 +42,11 @@ data class FotoIdx(
     val durata: Long = 0,
     /** nei risultati raggruppati: tutti i fotogrammi dello stesso video rappresentati da questa voce */
     val momenti: List<Long> = emptyList(),
+    /** metadati: fotocamera, posizione GPS e località più vicina (id GeoNames, 0 = nessuna) */
+    val fotocamera: String = "",
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val luogo: Int = 0,
 ) {
     val testoManuali: String = Testo.normalizza(manuali.joinToString(" "))
     val isVideo get() = video != null
@@ -79,7 +84,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 7) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 8) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -113,7 +118,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 7)
+        onUpgrade(db, 1, 8)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -138,6 +143,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             // campioni dei volti importati dall'altro dispositivo (riferimento per le persone con nome)
             db.execSQL("CREATE TABLE IF NOT EXISTS riferimento(persona_id INTEGER, emb BLOB)")
             db.execSQL("CREATE INDEX IF NOT EXISTS riferimento_persona ON riferimento(persona_id)")
+        }
+        if (o < 8) {
+            // metadati: fotocamera, GPS, località
+            for (col in listOf("fotocamera TEXT", "lat REAL", "lon REAL", "luogo INTEGER DEFAULT 0", "metaver INTEGER DEFAULT 0"))
+                runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN $col") }
         }
         if (o < 7) {
             // video: ogni fotogramma chiave è una riga di foto con video_id e tempo
@@ -238,6 +248,33 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         } finally { db.endTransaction() }
     }
 
+    // ------------------------------------------------------------ metadati
+
+    fun salvaMeta(id: Long, m: Metadati.Meta) {
+        val luogo = if (m.lat != null && m.lon != null) Luoghi.vicino(m.lat, m.lon) else 0
+        writableDatabase.update("foto", ContentValues().apply {
+            put("fotocamera", m.fotocamera); if (m.lat != null) put("lat", m.lat) else putNull("lat"); if (m.lon != null) put("lon", m.lon) else putNull("lon")
+            put("luogo", luogo); put("metaver", 1)
+        }, "id=?", arrayOf(id.toString()))
+    }
+
+    class SenzaMeta(val id: Long, val uri: Uri, val cartella: String?, val video: Uri?)
+
+    fun senzaMeta(): List<SenzaMeta> {
+        val l = ArrayList<SenzaMeta>()
+        readableDatabase.rawQuery("SELECT f.id, f.uri, f.cartella, v.uri FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 WHERE f.metaver = 0", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                l += SenzaMeta(id, c.getString(1)?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) } ?: uriFoto(id), c.getString(2), c.getString(3)?.let { Uri.parse(it) })
+            }
+        }
+        return l
+    }
+
+    fun aggiornaDopoMetadati(id: Long, data: Long?, modificata: Long?) {
+        writableDatabase.update("foto", ContentValues().apply { data?.let { put("data", it) }; modificata?.let { put("modificata", it) } }, "id=?", arrayOf(id.toString()))
+    }
+
     // ------------------------------------------------------------ video
 
     class StatoVideo(val id: Long, val modificata: Long, val cartella: String?, val volume: String?)
@@ -331,7 +368,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             }
         }
         val out = ArrayList<FotoIdx>()
-        db.rawQuery("SELECT f.id, f.data, f.nome, f.album, f.etichette, f.volti, f.sorriso, f.testo, f.colori, f.uri, f.cartella, f.manuali, f.rimosse, v.uri, f.tempo, v.durata " +
+        db.rawQuery("SELECT f.id, f.data, f.nome, f.album, f.etichette, f.volti, f.sorriso, f.testo, f.colori, f.uri, f.cartella, f.manuali, f.rimosse, v.uri, f.tempo, v.durata, " +
+            "f.fotocamera, f.lat, f.lon, f.luogo " +
             "FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 ORDER BY f.data DESC", null).use { c ->
             while (c.moveToNext()) {
                 val rimosse = c.getString(12)?.split(';')?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
@@ -349,6 +387,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
                     manuali = c.getString(11)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(),
                     rimosse = rimosse,
                     video = c.getString(13)?.let { Uri.parse(it) }, tempo = c.getLong(14), durata = c.getLong(15),
+                    fotocamera = c.getString(16) ?: "", lat = if (c.isNull(17)) null else c.getDouble(17), lon = if (c.isNull(18)) null else c.getDouble(18), luogo = c.getInt(19),
                 )
             }
         }

@@ -173,6 +173,20 @@ object Indicizzatore {
             }
         }
         ultimoDalIndice = dalIndice.get()
+        // metadati (fotocamera, GPS, località): veloci, anche per le foto indicizzate con le versioni precedenti
+        val senzaMeta = Db.senzaMeta()
+        if (senzaMeta.isNotEmpty() && kotlinx.coroutines.currentCoroutineContext().isActive) {
+            stato.value = Avanzamento(true, "metadati", 0, senzaMeta.size)
+            val perVideo = HashMap<Long, Immagini.Meta>()
+            for ((i, x) in senzaMeta.withIndex()) {
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
+                val (id, percorso, vid) = x
+                val m = if (vid > 0) perVideo.getOrPut(vid) { Video.info(File(percorso)).let { v -> Immagini.Meta("", v?.lat, v?.lon) } }
+                    else Immagini.meta(File(percorso))
+                runCatching { Db.salvaMeta(id, m) }
+                if (i % 50 == 0) stato.value = Avanzamento(true, "metadati", i, senzaMeta.size)
+            }
+        }
         // zone (dettagli): 9 impronte CLIP per foto, solo se richieste
         if (Clip.disponibile && Impostazioni.zone && kotlinx.coroutines.currentCoroutineContext().isActive) {
             val mancanti = Db.senzaZone()
@@ -242,6 +256,7 @@ object Indicizzatore {
                 val id = Db.salva("${f.absolutePath}#t=$ms", fv.cartella, f.name, f.parentFile?.name ?: "", inizio + ms, f.lastModified(), f.length(),
                     r.volti, r.sorriso, r.colori, r.clip ?: (if (Clip.disponibile) FloatArray(0) else null), r.etichette)
                 Db.segnaFotogramma(id, vid, ms)
+                Db.salvaMeta(id, Immagini.Meta("", info.lat, info.lon))
                 Percorsi.miniatura(id).writeBytes(r.miniatura)
                 runCatching { img.copyTo(Percorsi.fotogramma(id), overwrite = true) }
                 precedente = r; salvati++

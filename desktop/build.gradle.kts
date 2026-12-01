@@ -18,6 +18,8 @@ dependencies {
     implementation("org.xerial:sqlite-jdbc:3.47.1.0")
     implementation("org.json:json:20240303")
     implementation("com.drewnoakes:metadata-extractor:2.19.0")
+    // scrittura dei metadati EXIF nei JPEG senza ricomprimere (Apache 2.0)
+    implementation("org.apache.commons:commons-imaging:1.0.0-alpha6")
     implementation("com.twelvemonkeys.imageio:imageio-jpeg:3.12.0")
     implementation("com.twelvemonkeys.imageio:imageio-webp:3.12.0")
 }

@@ -31,6 +31,10 @@ jobs:
             git commit -m "Aggiunge chiave di firma fissa [skip ci]"
             git push
           fi
+      - name: Dati luoghi (GeoNames)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p app/src/main/resources && gh release download dati-luoghi -p luoghi.tsv.gz -D app/src/main/resources --clobber
       - name: Compila
         run: gradle assembleRelease --no-daemon --stacktrace
       - name: Verifica privacy (nessun permesso INTERNET)

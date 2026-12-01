@@ -99,7 +99,7 @@ object Ricerca {
     }
 
     private fun conTesto(f: FotoIdx, t: String) = t.length >= 3 && (f.testo.contains(t) || f.testoManuali.contains(t) ||
-        Testo.normalizza(f.nome).contains(t) || Testo.normalizza(f.album).contains(t))
+        Testo.normalizza(f.nome).contains(t) || Testo.normalizza(f.album).contains(t) || Testo.normalizza(f.fotocamera).contains(t))
 
     /** minuscole e senza accenti, ma con punteggiatura e separatori (per nomi di file e cartelle) */
     fun semplificaPercorso(s: String): String =
@@ -144,6 +144,27 @@ object Ricerca {
                 criteri.add { f -> f.persone.any { it in ids } }
                 q = q.replace(" $nome ", " ")
             }
+        }
+        // Luoghi (dalle coordinate GPS): nomi delle località, regioni e paesi delle foto, i più lunghi prima
+        val luoghiFoto = foto.asSequence().map { it.luogo }.filter { it != 0 }.toSet()
+        if (luoghiFoto.isNotEmpty() && q.isNotBlank()) {
+            val perNome = HashMap<String, MutableSet<Int>>()
+            for (id in luoghiFoto) for (n in Luoghi.nomi(id)) perNome.getOrPut(n) { mutableSetOf() }.add(id)
+            for ((n, ids) in perNome.entries.sortedByDescending { it.key.length }) {
+                if (n.length >= 3 && q.contains(" $n ")) {
+                    // se la parola è anche un oggetto del dizionario ("lago", "mare") vale l'uno o l'altro
+                    val et = Dizionario.etichettePer(n)
+                    criteri.add { f -> f.luogo in ids || (et != null && f.etichette.keys.any { it in et }) }
+                    q = q.replace(" $n ", " ")
+                }
+            }
+        }
+        // Posizione GPS
+        for (fr in listOf(" senza gps ", " senza posizione ", " senza luogo ", " non geolocalizzate ", " non geolocalizzata ")) {
+            if (q.contains(fr)) { criteri.add { f -> f.lat == null }; q = q.replace(fr, " ") }
+        }
+        for (w in listOf(" gps ", " geolocalizzata ", " geolocalizzate ", " con posizione ")) {
+            if (q.contains(w)) { criteri.add { f -> f.lat != null }; q = q.replace(w, " ") }
         }
         q = q.replace(" mezza eta ", " mezzaeta ").replace(" t shirt ", " tshirt ")
 
@@ -268,8 +289,11 @@ data class Filtri(
     val abiti: String? = null,     // nome colore
     val album: String? = null,     // cartella (nome album)
     val persone: Int? = null,      // 0 = nessuna, 1 = una, 2 = due, 3 = gruppo
+    val fotocamera: String? = null, // marca e modello (dai metadati)
+    val gps: Boolean? = null,       // true = con posizione, false = senza
+    val luogo: Int? = null,         // id della località (GeoNames)
 ) {
-    val attivi: Int get() = listOfNotNull(sesso, eta, capelli, abiti, album, persone).size
+    val attivi: Int get() = listOfNotNull(sesso, eta, capelli, abiti, album, persone, fotocamera, gps, luogo).size
     private val suVolto get() = sesso != null || eta != null || capelli != null || abiti != null
 
     fun okVolto(a: VoltoAttr): Boolean {
@@ -290,6 +314,9 @@ data class Filtri(
         if (attivi == 0) return lista
         return lista.filter { f ->
             (album == null || f.album == album) &&
+                (fotocamera == null || f.fotocamera == fotocamera) &&
+                (gps == null || (f.lat != null) == gps) &&
+                (luogo == null || f.luogo == luogo) &&
                 (persone == null || when (persone) { 0 -> f.volti == 0; 1 -> f.volti == 1; 2 -> f.volti == 2; else -> f.volti >= 3 }) &&
                 (!suVolto || f.attr.any { okVolto(it) })
         }

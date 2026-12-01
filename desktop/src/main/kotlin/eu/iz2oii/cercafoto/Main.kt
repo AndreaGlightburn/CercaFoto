@@ -262,6 +262,7 @@ fun Visore(lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -> Unit, chi
     var orient by remember(f.id) { mutableStateOf(1) }
     var messaggio by remember { mutableStateOf<String?>(null) }
     var selezZona by remember { mutableStateOf(false) }
+    var metadati by remember { mutableStateOf(false) }
     var zonaScelta by remember(f.id) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(f.id) {
@@ -335,6 +336,14 @@ fun Visore(lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -> Unit, chi
             Text(f.nome, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(6.dp))
             for ((k, v) in dettagli) Text("$k: $v", style = MaterialTheme.typography.bodySmall)
+            // luogo (dalle coordinate, senza internet) e collegamenti ai metadati
+            if (f.luogo != 0) Luoghi.descrizione(f.luogo)?.let { Text("Luogo: $it", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold) }
+            Row {
+                if (f.lat != null && f.lon != null) TextButton({
+                    runCatching { Desktop.getDesktop().browse(java.net.URI("https://www.openstreetmap.org/?mlat=${f.lat}&mlon=${f.lon}#map=15/${f.lat}/${f.lon}")) }
+                }) { Text("Apri sulla mappa") }
+                TextButton({ metadati = true }) { Text("Metadati completi…") }
+            }
             val fv = f.fileVideo
             if (fv != null) {
                 Button({ Video.riproduci(fv, f.tempo) }, Modifier.padding(top = 6.dp)) { Text("▶ Riproduci da ${tempoVideo(f.tempo)}") }
@@ -442,8 +451,84 @@ fun Visore(lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -> Unit, chi
     }
     voltoScelto?.let { v -> DialogoVolto(v, persone, { voltoScelto = null }) { id -> voltoScelto = null; apriPersona(id) } }
     zonaScelta?.let { z -> DialogoZona(f, img, z) { zonaScelta = null } }
+    if (metadati) DialogoMetadati(f) { metadati = false }
     if (aggiungi) DialogoAggiungiPersona(listOf(f.id), { aggiungi = false }) {}
     if (modifica) DialogoEtichette(f) { modifica = false }
+}
+
+/** Tutti i metadati del file e modifica dei principali (JPEG) */
+@Composable
+fun DialogoMetadati(f: FotoIdx, chiudi: () -> Unit) {
+    val file = f.fileVideo ?: File(f.percorso)
+    var gruppi by remember { mutableStateOf<List<Pair<String, List<Pair<String, String>>>>?>(null) }
+    var m by remember { mutableStateOf(Metadati.Modificabili()) }
+    var originali by remember { mutableStateOf(Metadati.Modificabili()) }
+    var errore by remember { mutableStateOf<String?>(null) }
+    var salvo by remember { mutableStateOf(false) }
+    val modificabile = !f.isVideo && Metadati.modificabile(file)
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(file) {
+        withContext(Dispatchers.IO) {
+            gruppi = Immagini.metadatiCompleti(file)
+            if (modificabile) Metadati.leggi(file).let { m = it; originali = it }
+        }
+    }
+    val scorri = rememberScrollState()
+    AlertDialog(
+        onDismissRequest = chiudi,
+        title = { Text("Metadati — ${file.name}") },
+        text = {
+            Box(Modifier.width(720.dp).height(560.dp)) {
+                Column(Modifier.fillMaxSize().verticalScroll(scorri).padding(end = 14.dp)) {
+                    if (modificabile) {
+                        Text("Modifica", fontWeight = FontWeight.Bold)
+                        Text("Si salva nel file stesso, senza ricomprimere la foto. Lascia vuoto un campo per toglierlo.", style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(m.data, { m = m.copy(data = it) }, label = { Text("Data e ora di scatto (aaaa-mm-gg hh:mm:ss)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(m.lat, { m = m.copy(lat = it) }, label = { Text("Latitudine") }, singleLine = true, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(6.dp))
+                            OutlinedTextField(m.lon, { m = m.copy(lon = it) }, label = { Text("Longitudine") }, singleLine = true, modifier = Modifier.weight(1f))
+                            TextButton({ m = m.copy(lat = "", lon = "") }) { Text("Togli posizione") }
+                        }
+                        m.lat.replace(',', '.').toDoubleOrNull()?.let { la -> m.lon.replace(',', '.').toDoubleOrNull()?.let { lo ->
+                            Luoghi.descrizione(Luoghi.vicino(la, lo))?.let { Text("→ $it", style = MaterialTheme.typography.bodySmall) } } }
+                        OutlinedTextField(m.descrizione, { m = m.copy(descrizione = it) }, label = { Text("Descrizione") }, modifier = Modifier.fillMaxWidth())
+                        Row {
+                            OutlinedTextField(m.autore, { m = m.copy(autore = it) }, label = { Text("Autore") }, singleLine = true, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(6.dp))
+                            OutlinedTextField(m.copyright, { m = m.copy(copyright = it) }, label = { Text("Copyright") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                        errore?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        Button({
+                            errore = Metadati.verifica(m)
+                            if (errore == null) { salvo = true; scope.launch {
+                                errore = withContext(Dispatchers.IO) { runCatching { Stato.salvaMetadati(f, file, m) }.exceptionOrNull()?.let { "Non salvato: ${it.message}" } }
+                                salvo = false
+                                if (errore == null) chiudi()
+                            } }
+                        }, enabled = !salvo && m != originali, modifier = Modifier.padding(vertical = 6.dp)) { Text(if (salvo) "Salvo…" else "Salva nel file") }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    } else if (!f.isVideo) Text("La modifica è disponibile per i file JPEG scrivibili.", style = MaterialTheme.typography.bodySmall)
+                    val g = gruppi
+                    if (g == null) CircularProgressIndicator()
+                    else if (g.isEmpty()) Text("Nessun metadato leggibile.")
+                    else androidx.compose.foundation.text.selection.SelectionContainer {
+                        Column {
+                            for ((nome, tag) in g) {
+                                Text(nome, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                                for ((k, v) in tag) Row {
+                                    Text(k, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(230.dp))
+                                    Text(v, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+                androidx.compose.foundation.VerticalScrollbar(androidx.compose.foundation.rememberScrollbarAdapter(scorri), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+            }
+        },
+        confirmButton = { TextButton(chiudi) { Text("Chiudi") } },
+    )
 }
 
 /** Zona scelta nel visore: esempio giusto/sbagliato di un filtro, o nuovo filtro */
@@ -808,7 +893,7 @@ fun SchermataIndice(finestra: java.awt.Window) {
                 when {
                     av.attivo && av.fase == "volti" -> { Text("Raggruppo i volti…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.totale > 0 -> {
-                        Text(when (av.fase) { "volti_hd" -> "Rianalisi volti in alta risoluzione: "; "clip" -> "Preparo la ricerca libera e gli oggetti: "; "video" -> "Analisi video: "; "zone" -> "Calcolo i dettagli (zone) delle foto: "; else -> "Analisi foto: " } + "${av.fatte} di ${av.totale}" +
+                        Text(when (av.fase) { "volti_hd" -> "Rianalisi volti in alta risoluzione: "; "clip" -> "Preparo la ricerca libera e gli oggetti: "; "video" -> "Analisi video: "; "zone" -> "Calcolo i dettagli (zone) delle foto: "; "metadati" -> "Leggo i metadati (fotocamera, posizione): "; else -> "Analisi foto: " } + "${av.fatte} di ${av.totale}" +
                             if (av.dettaglio.isNotEmpty()) " — ${av.dettaglio}" else "")
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
@@ -877,7 +962,7 @@ fun SchermataIndice(finestra: java.awt.Window) {
         }
         OutlinedButton({ confermaAzzera = true }, enabled = !av.attivo) { Text("Rianalizza tutto da capo") }
         PannelloAggiornamenti()
-        Text("Cerca Foto per Windows ${System.getProperty("jpackage.app-version") ?: ""} · Pony10 · Modelli: FaceNet (Apache 2.0), UltraFace (MIT), età/sesso (MIT), CLIP multilingue (Apache 2.0 / MIT) · Video: FFmpeg (LGPL 2.1, ffmpeg.org)", style = MaterialTheme.typography.bodySmall)
+        Text("Cerca Foto per Windows ${System.getProperty("jpackage.app-version") ?: ""} · Pony10 · Modelli: FaceNet (Apache 2.0), UltraFace (MIT), età/sesso (MIT), CLIP multilingue (Apache 2.0 / MIT) · Video: FFmpeg (LGPL 2.1, ffmpeg.org) · Luoghi: GeoNames (CC BY 4.0, geonames.org)", style = MaterialTheme.typography.bodySmall)
     }
     }
     if (confermaAzzera) AlertDialog(

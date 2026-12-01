@@ -151,6 +151,16 @@ object Stato {
     fun indicizza(rianalisiVolti: Boolean = false) = Indicizzatore.avvia(scope, { ricarica() }, rianalisiVolti)
     fun ferma() = Indicizzatore.ferma()
 
+    /** Scrive i metadati nel file e aggiorna l'indice (data, fotocamera, posizione, luogo) senza rianalizzare la foto */
+    fun salvaMetadati(f: FotoIdx, file: File, m: Metadati.Modificabili) {
+        val data = Metadati.scrivi(file, m)
+        Db.u("UPDATE foto SET modificata = ?, dimensione = ? WHERE id = ?", file.lastModified(), file.length(), f.id)
+        if (data != null) Db.u("UPDATE foto SET data = ? WHERE id = ?", data, f.id)
+        Db.salvaMeta(f.id, Immagini.meta(file))
+        ricarica()
+        messaggio.value = "Metadati salvati in ${file.name}"
+    }
+
     /** Scrive subito l'indice portatile nella radice della cartella */
     fun scriviPortatile(c: String) = sfondo("Scrivo l'indice sul disco…") {
         if (!File(c).isDirectory) "Cartella non raggiungibile: collega il disco"

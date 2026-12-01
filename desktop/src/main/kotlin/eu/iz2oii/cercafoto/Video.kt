@@ -26,7 +26,7 @@ object Video {
     val ffplay: String? by lazy { eseguibile("ffplay") }
     val disponibile get() = ffmpeg != null
 
-    class Info(val durataMs: Long, val larg: Int, val alt: Int, val creazione: Long?)
+    class Info(val durataMs: Long, val larg: Int, val alt: Int, val creazione: Long?, val lat: Double? = null, val lon: Double? = null)
 
     private fun esegui(cmd: List<String>, timeoutS: Long, riga: (String) -> Unit = {}): Int {
         val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
@@ -45,15 +45,18 @@ object Video {
         val reRot = Regex("""rotation of (-?\d+(?:\.\d+)?) degrees""")
         val reData = Regex("""creation_time\s*:\s*(\S+)""")
         var primoVideo = true
+        var lat: Double? = null; var lon: Double? = null
+        val reLuogo = Regex("""([+-]\d{1,2}\.\d+)([+-]\d{1,3}\.\d+)""")
         esegui(listOf(ff, "-hide_banner", "-nostdin", "-i", f.absolutePath), 60) { l ->
             reDur.find(l)?.let { m -> durata = ((m.groupValues[1].toLong() * 3600 + m.groupValues[2].toLong() * 60) * 1000 + (m.groupValues[3].toDouble() * 1000).toLong()) }
             if (l.contains("Video:") && primoVideo) reDim.find(l)?.let { m -> w = m.groupValues[1].toInt(); h = m.groupValues[2].toInt(); primoVideo = false }
             reRot.find(l)?.let { m -> rot = m.groupValues[1].toDouble().toInt() }
+            if (lat == null && l.contains("location", ignoreCase = true)) reLuogo.find(l)?.let { m -> lat = m.groupValues[1].toDouble(); lon = m.groupValues[2].toDouble() }
             if (creazione == null) reData.find(l)?.let { m -> creazione = runCatching { Instant.parse(m.groupValues[1]).toEpochMilli() }.getOrNull()?.takeIf { it > 315532800000L } }
         }
         if (w == 0 && durata == 0L) return null
         if (Math.abs(rot) % 180 == 90) { val t = w; w = h; h = t }
-        return Info(durata, w, h, creazione)
+        return Info(durata, w, h, creazione, lat, lon)
     }
 
     /**

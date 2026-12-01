@@ -160,6 +160,9 @@ fun descriviFiltri(f: Filtri): List<Pair<String, (Filtri) -> Filtri>> = buildLis
     f.abiti?.let { add("Abiti $it" to { x: Filtri -> x.copy(abiti = null) }) }
     f.persone?.let { add((NOMI_PERSONE[it] ?: "") to { x: Filtri -> x.copy(persone = null) }) }
     f.album?.let { add("Cartella: $it" to { x: Filtri -> x.copy(album = null) }) }
+    f.fotocamera?.let { add("Fotocamera: $it" to { x: Filtri -> x.copy(fotocamera = null) }) }
+    f.gps?.let { add((if (it) "Con posizione" else "Senza posizione") to { x: Filtri -> x.copy(gps = null) }) }
+    f.luogo?.let { add("Luogo: ${Luoghi.descrizione(it) ?: it}" to { x: Filtri -> x.copy(luogo = null) }) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -192,6 +195,11 @@ fun PannelloFiltri(iniziali: Filtri, conCartelle: Boolean = true, applica: (Filt
                     val el = if (tutte) album else album.take(12)
                     Scelte("Cartella", el.map { it.key to "${it.key} (${it.value})" }, f.album) { f = f.copy(album = it) }
                     if (album.size > 12) TextButton({ tutte = !tutte }) { Text(if (tutte) "Meno cartelle" else "Tutte le cartelle (${album.size})") }
+                    val camere = remember(foto) { foto.filter { it.fotocamera.isNotBlank() }.groupingBy { it.fotocamera }.eachCount().entries.sortedByDescending { it.value } }
+                    if (camere.isNotEmpty()) Scelte("Fotocamera", camere.take(20).map { it.key to "${it.key} (${it.value})" }, f.fotocamera) { f = f.copy(fotocamera = it) }
+                    Scelte("Posizione GPS", listOf(true to "Con posizione", false to "Senza posizione"), f.gps) { f = f.copy(gps = it) }
+                    val luoghi = remember(foto) { foto.filter { it.luogo != 0 }.groupingBy { it.luogo }.eachCount().entries.sortedByDescending { it.value }.take(30) }
+                    if (luoghi.isNotEmpty()) Scelte("Luogo (i più frequenti)", luoghi.map { it.key to "${Luoghi.descrizione(it.key)?.substringBefore(" (") ?: it.key} (${it.value})" }, f.luogo) { f = f.copy(luogo = it) }
                 }
             }
         },

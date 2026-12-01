@@ -85,6 +85,32 @@ object Immagini {
         ImageMetadataReader.readMetadata(f).getFirstDirectoryOfType(ExifSubIFDDirectory::class.java)?.getDateOriginal(TimeZone.getDefault())?.time
     }.getOrNull()
 
+    class Meta(val fotocamera: String, val lat: Double?, val lon: Double?)
+
+    /** "Samsung SM-A566B", "Canon EOS 600D" (senza ripetere la marca) */
+    fun nomeFotocamera(marca: String?, modello: String?): String {
+        val ma = marca?.trim().orEmpty().replaceFirstChar { it.uppercase() }; val mo = modello?.trim().orEmpty()
+        if (mo.isEmpty()) return ma
+        if (ma.isEmpty() || mo.lowercase().startsWith(ma.lowercase().substringBefore(' '))) return mo
+        return "$ma $mo"
+    }
+
+    /** Fotocamera e posizione GPS (le foto senza metadati danno valori vuoti) */
+    fun meta(f: File): Meta = runCatching {
+        val m = ImageMetadataReader.readMetadata(f)
+        val d0 = m.getFirstDirectoryOfType(ExifIFD0Directory::class.java)
+        val cam = nomeFotocamera(d0?.getString(ExifIFD0Directory.TAG_MAKE), d0?.getString(ExifIFD0Directory.TAG_MODEL))
+        val g = m.getFirstDirectoryOfType(GpsDirectory::class.java)?.geoLocation?.takeIf { !it.isZero }
+        Meta(cam, g?.latitude, g?.longitude)
+    }.getOrDefault(Meta("", null, null))
+
+    /** Tutti i metadati, per gruppi (EXIF, GPS, XMP, IPTC, file…) */
+    fun metadatiCompleti(f: File): List<Pair<String, List<Pair<String, String>>>> = runCatching {
+        ImageMetadataReader.readMetadata(f).directories.map { d ->
+            d.name to d.tags.map { t -> t.tagName to (t.description ?: "") }.filter { it.second.isNotBlank() }
+        }.filter { it.second.isNotEmpty() }
+    }.getOrDefault(emptyList())
+
     /** Dettagli EXIF leggibili */
     fun exif(f: File): List<Pair<String, String>> = runCatching {
         val m = ImageMetadataReader.readMetadata(f)
