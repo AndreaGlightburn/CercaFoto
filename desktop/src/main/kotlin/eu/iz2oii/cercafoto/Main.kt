@@ -67,7 +67,13 @@ fun main() {
             icon = painterResource("icona.png"),
         ) {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF2568C8), primaryContainer = Color(0xFFD7E6FB), secondaryContainer = Color(0xFFDDE6F3))) {
-                Surface(Modifier.fillMaxSize()) { App(window) }
+                // barre di scorrimento ben visibili (quelle predefinite sono sottili e quasi trasparenti)
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalScrollbarStyle provides androidx.compose.foundation.ScrollbarStyle(
+                    minimalHeight = 48.dp, thickness = 12.dp, shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp), hoverDurationMillis = 200,
+                    unhoverColor = Color(0x99606A78), hoverColor = Color(0xFF2568C8),
+                )) {
+                    Surface(Modifier.fillMaxSize()) { App(window) }
+                }
             }
         }
     }
