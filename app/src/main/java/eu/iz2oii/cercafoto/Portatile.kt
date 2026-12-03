@@ -52,9 +52,9 @@ object Portatile {
         val mio = dispositivo(ctx)
         for (u in trovati) try {
             val p = ctx.contentResolver.openInputStream(u)!!.use { IndicePortatile.apri(it.buffered(1 shl 16), ctx.cacheDir, conClip = false) }
-            if (p.dispositivo == mio) { (p as? AutoCloseable)?.close(); return@runCatching }
+            if (p.dispositivo == mio) { (p as? AutoCloseable)?.close(); continue }
             // prefisso = cartella che contiene ".cercafoto"
-            val rel = relativo(tree, u) ?: return@runCatching
+            val rel = relativo(tree, u) ?: run { (p as? AutoCloseable)?.close(); null } ?: continue
             val pref = rel.substringBeforeLast("/${IndicePortatile.CARTELLA}/", "").let { if (rel.startsWith("${IndicePortatile.CARTELLA}/")) "" else it }
             l += pref to p
         } catch (t: Throwable) {
