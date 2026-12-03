@@ -248,8 +248,25 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
      * Di norma solo in carica: altrimenti rimanda tutto a un lavoro che parte da solo col caricatore.
      * Ritorna true se l'indice è cambiato.
      */
-    private suspend fun fasevideo(db: Db, video: List<MediaFoto>, raggiungibili: Set<String>, soloInCarica: Boolean,
-                                  indici: Map<String, Portatile.Indici> = emptyMap(), mappe: Map<String, Map<String, Long>> = emptyMap()): Boolean {
+    /** Indici portatili caricati solo quando servono (cartella con foto o video da fare); se l'app si chiude leggendoli, la volta dopo si saltano */
+    private inner class IndiciPigri(private val db: Db, private val trovati: Map<String, List<Uri>>) {
+        private val indici = HashMap<String, Portatile.Indici?>()
+        val mappe = HashMap<String, Map<String, Long>>()
+        fun di(c: String): Portatile.Indici? = indici.getOrPut(c) {
+            val l = trovati[c]
+            if (l.isNullOrEmpty()) return@getOrPut null
+            val k = "indice:$c"
+            if (Registro.salta(ctx, k)) return@getOrPut null
+            Registro.inizio(ctx, k)
+            try {
+                Portatile.carica(ctx, c, l)?.also { mappe[c] = Portatile.mappaPersone(db, it) }
+            } catch (t: Throwable) { Registro.scrivi(ctx, "Indice del disco non usato", t); null }
+            finally { Registro.fine(ctx) }
+        }
+        fun chiudi() { indici.values.forEach { Portatile.chiudi(it) }; indici.clear() }
+    }
+
+    private suspend fun fasevideo(db: Db, video: List<MediaFoto>, raggiungibili: Set<String>, soloInCarica: Boolean, ip: IndiciPigri? = null): Boolean {
         if (!Impostazioni.video(ctx)) return false
         val cartelle = Impostazioni.cartelle(ctx)
         val noti = db.statiVideo()
@@ -263,8 +280,14 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         // video già analizzati dall'altro dispositivo: si estraggono solo le immagini dei momenti, subito (niente analisi)
         var importati = 0
         val daFare = tutti.filter { m ->
-            val vp = m.cartella?.let { c -> indici[c]?.let { ix -> m.uri?.let { u -> Portatile.relativo(c, u) }?.let { rel -> ix.video(rel, m.dimensione) } } }
-            if (vp != null && !isStopped && runCatching { importaVideo(db, m, vp, mappe[m.cartella] ?: emptyMap()) }.isSuccess) { importati++; false } else true
+            if (Registro.salta(ctx, "video:${m.id}")) return@filter false
+            val vp = m.cartella?.let { c -> ip?.di(c)?.let { ix -> m.uri?.let { u -> Portatile.relativo(c, u) }?.let { rel -> ix.video(rel, m.dimensione) } } }
+            if (vp != null && !isStopped) {
+                Registro.inizio(ctx, "video:${m.id}")
+                val ok = runCatching { importaVideo(db, m, vp, ip?.mappe?.get(m.cartella) ?: emptyMap()) }.isSuccess
+                Registro.fine(ctx)
+                if (ok) { importati++; false } else true
+            } else true
         }
         Impostazioni.setVideoInAttesa(ctx, daFare.size)
         if (importati > 0 && daFare.isEmpty()) return true
@@ -278,7 +301,9 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
                     if (isStopped) break
                     if (soloInCarica && !inCarica(ctx) && !Impostazioni.videoSempre(ctx)) { avviaVideoInCarica(ctx); break }
                     progresso("video", i, daFare.size, "Video ${i + 1} di ${daFare.size}: ${m.nome}", m.nome)
-                    runCatching { analizzaVideo(db, an, m) }
+                    Registro.inizio(ctx, "video:${m.id}")
+                    runCatching { analizzaVideo(db, an, m) }.onFailure { Registro.scrivi(ctx, "Video ${m.nome}", it) }
+                    Registro.fine(ctx)
                     fatti++
                     Impostazioni.setVideoInAttesa(ctx, daFare.size - fatti)
                 }
@@ -372,8 +397,13 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         for ((i, x) in l.withIndex()) {
             if (isStopped) break
             if (i % 50 == 0) progresso("metadati", i, l.size, "Leggo i metadati ${i + 1} di ${l.size}")
-            val m = x.video?.let { v -> perVideo.getOrPut(v) { Metadati.metaVideo(ctx, v) } } ?: Metadati.meta(ctx, x.uri, x.cartella)
+            val k = "meta:${x.id}"
+            if (Registro.salta(ctx, k)) { runCatching { db.salvaMeta(x.id, Metadati.Meta("", null, null)) }; continue }
+            Registro.inizio(ctx, k)
+            val m = runCatching { x.video?.let { v -> perVideo.getOrPut(v) { Metadati.metaVideo(ctx, v) } } ?: Metadati.meta(ctx, x.uri, x.cartella) }
+                .getOrDefault(Metadati.Meta("", null, null))
             runCatching { db.salvaMeta(x.id, m) }
+            Registro.fine(ctx)
         }
         return true
     }
@@ -389,6 +419,15 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
     private fun distanza(a: IntArray, b: IntArray): Int { var s = 0; for (i in a.indices) s += kotlin.math.abs(a[i] - b[i]); return s / a.size }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.Default) {
+        Registro.installa(ctx)
+        Registro.controllaAvvio(ctx)
+        try { lavora() } catch (t: Throwable) {
+            Registro.scrivi(ctx, "Indicizzazione interrotta", t)
+            Result.success()   // niente ripetizioni automatiche a raffica: si riprende al prossimo avvio
+        }
+    }
+
+    private suspend fun lavora(): Result = withContext(Dispatchers.Default) {
         runCatching { setForeground(foreground("Lettura galleria…", 0, 0)) }
         val db = Db.get(ctx)
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -399,9 +438,9 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             val ragg = HashSet<String>()
             val trov = HashMap<String, MutableList<Uri>>()
             for (c in Impostazioni.cartelle(ctx)) if (leggiCartella(ctx, c, video, trov.getOrPut(c) { mutableListOf() }) != null) ragg += c
-            val ix = HashMap<String, Portatile.Indici>(); val mp = HashMap<String, Map<String, Long>>()
-            for ((c, l) in trov) if (l.isNotEmpty()) Portatile.carica(ctx, c, l)?.let { x -> ix[c] = x; mp[c] = Portatile.mappaPersone(db, x) }
-            if (fasevideo(db, video, ragg, soloInCarica = false, ix, mp) && !isStopped) {
+            val ip = IndiciPigri(db, trov)
+            val fatto = try { fasevideo(db, video, ragg, soloInCarica = false, ip) } finally { ip.chiudi() }
+            if (fatto && !isStopped) {
                 progresso("volti", 0, 0, "Raggruppo i volti…")
                 Raggruppa.esegui(ctx)
             }
@@ -443,9 +482,8 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             leggiCartella(ctx, c, if (Impostazioni.video(ctx)) video else null, trovati.getOrPut(c) { mutableListOf() })?.let { galleria += it; raggiungibili += c }
         }
         // indici portatili (scritti dal PC sul disco): le foto già analizzate lì non vengono rianalizzate
-        val indici = HashMap<String, Portatile.Indici>()
-        val mappe = HashMap<String, Map<String, Long>>()
-        for ((c, l) in trovati) if (l.isNotEmpty()) Portatile.carica(ctx, c, l)?.let { ix -> indici[c] = ix; mappe[c] = Portatile.mappaPersone(db, ix) }
+        ctx.cacheDir.listFiles()?.filter { it.name.startsWith("indice") }?.forEach { it.delete() }
+        val ip = IndiciPigri(db, trovati)
         fun scriviIndici() {
             for (c in raggiungibili) runCatching {
                 Portatile.scrivi(ctx, db, c, galleria.filter { it.cartella == c && it.dimensione >= 0 }.associate { it.id to it.dimensione })
@@ -473,12 +511,16 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             Analizzatore(ctx, false).use { an ->
                 for ((i, f) in daCompletare.withIndex()) {
                     if (isStopped) break
+                    val k = "comp:${f.first}"
+                    if (Registro.salta(ctx, k)) { runCatching { db.completa(f.first, null, emptyList()) }; continue }
+                    Registro.inizio(ctx, k)
                     runCatching {
                         val bmp = carica(f.second)
                         val attr = db.voltiDi(f.first).mapNotNull { v -> an.attributi(bmp, v.l, v.t, v.r, v.b)?.let { v.id to it } }
                         db.completa(f.first, an.colori(bmp), attr)
                         bmp.recycle()
                     }.onFailure { db.completa(f.first, null, emptyList()) }
+                    Registro.fine(ctx)
                     if (i % 10 == 0 || i == daCompletare.size - 1) {
                         setProgress(workDataOf("fase" to "completamento", "fatte" to i + 1, "totale" to daCompletare.size))
                         runCatching { nm.notify(NOTIFICA, notifica("Aggiornamento ${i + 1} di ${daCompletare.size}", i + 1, daCompletare.size)) }
@@ -496,8 +538,12 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
                 var usate = 0
                 for ((i, m) in daFare.withIndex()) {
                     if (isStopped) break
-                    val x = m.cartella?.let { c -> indici[c]?.let { ix -> m.uri?.let { u -> Portatile.relativo(c, u) }?.let { rel -> ix.foto(rel, m.dimensione) } } }
-                    if (x != null && runCatching { Portatile.usa(db, m, x, mappe[m.cartella] ?: emptyMap()) }.isSuccess) {
+                    val k = "foto:${m.id}"
+                    if (Registro.salta(ctx, k)) { runCatching { db.salva(m, null) }; continue }
+                    Registro.inizio(ctx, k)
+                    val x = m.cartella?.let { c -> ip.di(c)?.let { ix -> m.uri?.let { u -> Portatile.relativo(c, u) }?.let { rel -> runCatching { ix.foto(rel, m.dimensione) }.getOrNull() } } }
+                    if (x != null && runCatching { Portatile.usa(db, m, x, ip.mappe[m.cartella] ?: emptyMap()) }.isSuccess) {
+                        Registro.fine(ctx)
                         usate++
                         if (i % 20 == 0 || i == tot - 1) {
                             setProgress(workDataOf("fase" to "analisi", "fatte" to i + 1, "totale" to tot))
@@ -511,6 +557,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
                     }.getOrNull()
                     if (r != null && m.uri != null) r.dataExif = dataExif(ctx, m.uri)
                     db.salva(m, r)
+                    Registro.fine(ctx)
                     if (i % 5 == 0 || i == tot - 1) {
                         setProgress(workDataOf("fase" to "analisi", "fatte" to i + 1, "totale" to tot))
                         runCatching { nm.notify(NOTIFICA, notifica("Foto ${i + 1} di $tot", i + 1, tot)) }
@@ -520,7 +567,8 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             }
         }
         // 3) Video (solo in carica, salvo diversa impostazione)
-        if (!isStopped && fasevideo(db, video, raggiungibili, soloInCarica = true, indici, mappe)) cambiato = true
+        if (!isStopped && fasevideo(db, video, raggiungibili, soloInCarica = true, ip)) cambiato = true
+        ip.chiudi()
         // 4) Metadati (fotocamera, GPS, località): veloci, anche per le foto già indicizzate
         if (!isStopped && fasemeta(db)) cambiato = true
         if (isStopped) return@withContext Result.success()

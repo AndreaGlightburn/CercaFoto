@@ -53,6 +53,7 @@ fun accessoParziale(ctx: Context): Boolean =
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Registro.installa(this)
         enableEdgeToEdge()
         setContent {
             val ctx = LocalContext.current

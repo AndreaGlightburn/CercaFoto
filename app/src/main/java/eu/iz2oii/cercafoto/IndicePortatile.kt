@@ -19,7 +19,17 @@ object IndicePortatile {
     /** un file per tipo di dispositivo, così telefono e PC non si sovrascrivono a vicenda */
     fun nomeFile(origine: String) = "indice-$origine.gz"
     fun eIndice(nome: String) = nome.startsWith("indice-") && nome.endsWith(".gz")
-    const val VERSIONE = 1
+    /** 2 = una riga per voce ("F\tchiave\t{json}"), letta un pezzo alla volta; 1 = un unico JSON (vecchio) */
+    const val VERSIONE = 2
+
+    /** Indice consultabile: in memoria (Pacchetto) o su file letto riga per riga (IndiceSuFile) */
+    interface Consultabile {
+        val origine: String
+        val dispositivo: String
+        val persone: List<PersonaP>
+        fun foto(rel: String, dimensione: Long): FotoP?
+        fun video(rel: String, dimensione: Long): VideoP?
+    }
 
     class VoltoP(
         val l: Float, val t: Float, val r: Float, val b: Float,
@@ -40,13 +50,13 @@ object IndicePortatile {
     class PersonaP(val uid: String, val nome: String, val nascosta: Boolean)
 
     class Pacchetto(
-        val origine: String, val dispositivo: String, val creato: Long,
-        val persone: List<PersonaP>, val foto: List<FotoP>, val video: List<VideoP>,
-    ) {
+        override val origine: String, override val dispositivo: String, val creato: Long,
+        override val persone: List<PersonaP>, val foto: List<FotoP>, val video: List<VideoP>,
+    ) : Consultabile {
         private val perChiave by lazy { foto.associateBy { chiave(it.p, it.s) } }
         private val videoPerChiave by lazy { video.associateBy { chiave(it.p, it.s) } }
-        fun foto(rel: String, dimensione: Long) = perChiave[chiave(rel, dimensione)]
-        fun video(rel: String, dimensione: Long) = videoPerChiave[chiave(rel, dimensione)]
+        override fun foto(rel: String, dimensione: Long) = perChiave[chiave(rel, dimensione)]
+        override fun video(rel: String, dimensione: Long) = videoPerChiave[chiave(rel, dimensione)]
         val nomi by lazy { persone.associateBy { it.uid } }
     }
 
@@ -56,17 +66,95 @@ object IndicePortatile {
 
     // ------------------------------------------------------------ scrittura
 
+    /** Formato 2: intestazione, poi una riga per persona, foto e video; chiave in chiaro per trovarle senza leggere il JSON */
     fun scrivi(p: Pacchetto, out: OutputStream) {
-        val o = JSONObject()
-        o.put("formato", "cercafoto-indice"); o.put("versione", VERSIONE)
-        o.put("origine", p.origine); o.put("dispositivo", p.dispositivo); o.put("creato", p.creato)
-        o.put("persone", JSONArray().apply { for (x in p.persone) put(JSONObject().put("uid", x.uid).put("nome", x.nome).put("nascosta", x.nascosta)) })
-        o.put("foto", JSONArray().apply { for (f in p.foto) put(fotoJ(f)) })
-        o.put("video", JSONArray().apply {
-            for (v in p.video) put(JSONObject().put("p", v.p).put("s", v.s).put("d", v.d).put("durata", v.durata)
-                .put("momenti", JSONArray().apply { for (m in v.momenti) put(fotoJ(m.foto).put("t", m.t)) }))
-        })
-        GZIPOutputStream(out).bufferedWriter(Charsets.UTF_8).use { it.write(o.toString()) }
+        GZIPOutputStream(out).bufferedWriter(Charsets.UTF_8).use { w ->
+            val h = JSONObject().put("formato", "cercafoto-indice").put("versione", VERSIONE)
+                .put("origine", p.origine).put("dispositivo", p.dispositivo).put("creato", p.creato)
+            w.write("H\t\t$h\n")
+            for (x in p.persone) w.write("P\t\t" + JSONObject().put("uid", x.uid).put("nome", x.nome).put("nascosta", x.nascosta) + "\n")
+            for (f in p.foto) w.write("F\t${chiave(f.p, f.s)}\t${fotoJ(f)}\n")
+            for (v in p.video) w.write("V\t${chiave(v.p, v.s)}\t" + JSONObject().put("p", v.p).put("s", v.s).put("d", v.d).put("durata", v.durata)
+                .put("momenti", JSONArray().apply { for (m in v.momenti) put(fotoJ(m.foto).put("t", m.t)) }) + "\n")
+        }
+    }
+
+    /**
+     * Apre un indice per consultarlo senza caricarlo tutto in memoria: lo scompatta in un file temporaneo
+     * e tiene solo la posizione di ogni riga. Gli indici del formato 1 (un unico JSON) si leggono solo se piccoli.
+     * [conClip] = false scarta i vettori della ricerca libera (inutili sul telefono).
+     */
+    fun apri(input: InputStream, cartellaTemp: java.io.File, conClip: Boolean = true, massimoV1: Long = 40L shl 20): Consultabile {
+        val tmp = java.io.File.createTempFile("indice", ".txt", cartellaTemp)
+        tmp.deleteOnExit()
+        GZIPInputStream(input).use { g -> tmp.outputStream().buffered(1 shl 16).use { g.copyTo(it, 1 shl 16) } }
+        val inizio = java.io.RandomAccessFile(tmp, "r").use { raf -> val b = ByteArray(minOf(8192L, raf.length()).toInt()); raf.readFully(b); String(b, Charsets.UTF_8) }
+        if (inizio.startsWith("H\t")) return IndiceSuFile(tmp, conClip)
+        // formato 1
+        if (tmp.length() > massimoV1) { tmp.delete(); error("Indice in formato vecchio troppo grande: aggiorna l'app sull'altro dispositivo e riscrivi l'indice") }
+        return try { leggi(tmp.inputStream(), compresso = false) } finally { tmp.delete() }
+    }
+
+    class IndiceSuFile(private val file: java.io.File, private val conClip: Boolean) : Consultabile, AutoCloseable {
+        override val origine: String
+        override val dispositivo: String
+        override val persone: List<PersonaP>
+        private val posFoto = HashMap<String, Long>()
+        private val posVideo = HashMap<String, Long>()
+        private val raf = java.io.RandomAccessFile(file, "r")
+
+        init {
+            var org = ""; var disp = ""; val pers = ArrayList<PersonaP>()
+            java.io.BufferedInputStream(java.io.FileInputStream(file), 1 shl 16).use { ins ->
+                var pos = 0L
+                val riga = java.io.ByteArrayOutputStream(256)
+                var tab = 0; var inizioRiga = 0L; var tipo = 0
+                val chiaveB = java.io.ByteArrayOutputStream(128)
+                var leggiTutto = false
+                while (true) {
+                    val c = ins.read()
+                    if (c < 0 || c == '\n'.code) {
+                        if (leggiTutto && riga.size() > 0) {
+                            val j = JSONObject(riga.toString("UTF-8"))
+                            if (tipo == 'H'.code) { org = j.optString("origine"); disp = j.optString("dispositivo") }
+                            else pers += PersonaP(j.getString("uid"), j.getString("nome"), j.optBoolean("nascosta"))
+                        } else if (tipo == 'F'.code) posFoto[chiaveB.toString("UTF-8")] = inizioRiga
+                        else if (tipo == 'V'.code) posVideo[chiaveB.toString("UTF-8")] = inizioRiga
+                        if (c < 0) break
+                        pos++; inizioRiga = pos; tab = 0; tipo = 0; leggiTutto = false; riga.reset(); chiaveB.reset()
+                        continue
+                    }
+                    pos++
+                    if (tipo == 0) { tipo = c; leggiTutto = c == 'H'.code || c == 'P'.code; continue }
+                    if (c == '\t'.code && tab < 2) { tab++; continue }
+                    if (tab == 1) chiaveB.write(c) else if (tab == 2 && leggiTutto) riga.write(c)
+                }
+            }
+            origine = org; dispositivo = disp; persone = pers
+        }
+
+        private fun riga(pos: Long): JSONObject = synchronized(raf) {
+            raf.seek(pos)
+            val b = java.io.ByteArrayOutputStream(4096)
+            val buf = ByteArray(8192)
+            fuori@ while (true) {
+                val n = raf.read(buf)
+                if (n <= 0) break
+                for (i in 0 until n) if (buf[i] == '\n'.code.toByte()) { b.write(buf, 0, i); break@fuori }
+                b.write(buf, 0, n)
+            }
+            val s = b.toString("UTF-8")
+            JSONObject(s.substring(s.indexOf('\t', s.indexOf('\t') + 1) + 1))
+        }
+
+        override fun foto(rel: String, dimensione: Long): FotoP? = posFoto[chiave(rel, dimensione)]?.let { fotoDa(riga(it), conClip) }
+        override fun video(rel: String, dimensione: Long): VideoP? = posVideo[chiave(rel, dimensione)]?.let { pos ->
+            val v = riga(pos); val mm = v.optJSONArray("momenti")
+            VideoP(v.getString("p"), v.getLong("s"), v.optLong("d"), v.optLong("durata"),
+                if (mm == null) emptyList() else (0 until mm.length()).map { j -> mm.getJSONObject(j).let { MomentoP(it.getLong("t"), fotoDa(it, conClip)) } })
+        }
+        val numeroFoto get() = posFoto.size
+        override fun close() { runCatching { raf.close() }; file.delete() }
     }
 
     private fun mappa(m: Map<String, Int>) = m.entries.joinToString(";") { "${it.key}:${it.value}" }
@@ -95,8 +183,9 @@ object IndicePortatile {
 
     // ------------------------------------------------------------ lettura
 
-    fun leggi(input: InputStream): Pacchetto {
-        val testo = GZIPInputStream(input).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    /** Formato 1 (un unico JSON), tutto in memoria: solo per indici piccoli */
+    fun leggi(input: InputStream, compresso: Boolean = true): Pacchetto {
+        val testo = (if (compresso) GZIPInputStream(input) else input).bufferedReader(Charsets.UTF_8).use { it.readText() }
         val o = JSONObject(testo)
         require(o.optString("formato") == "cercafoto-indice") { "Non è un indice di Cerca Foto" }
         val persone = o.optJSONArray("persone")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { PersonaP(it.getString("uid"), it.getString("nome"), it.optBoolean("nascosta")) } } } ?: emptyList()
@@ -120,7 +209,7 @@ object IndicePortatile {
 
     private fun lista(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
 
-    private fun fotoDa(j: JSONObject): FotoP {
+    private fun fotoDa(j: JSONObject, conClip: Boolean = true): FotoP {
         val vv = j.optJSONArray("v")
         val volti = if (vv == null) emptyList() else (0 until vv.length()).map { i ->
             val v = vv.getJSONObject(i); val b = v.getJSONArray("b")
@@ -132,7 +221,7 @@ object IndicePortatile {
         }
         return FotoP(j.getString("p"), j.optLong("s"), j.optLong("d"), mappaDa(j.optString("e")), mappaDa(j.optString("c")),
             j.optString("x").ifEmpty { null }, j.optDouble("sr", 0.0).toFloat(), volti,
-            j.optString("k").takeIf { it.isNotEmpty() }?.let { daF16(it) }, lista(j.optJSONArray("man")), lista(j.optJSONArray("rim")))
+            if (conClip) j.optString("k").takeIf { it.isNotEmpty() }?.let { daF16(it) } else null, lista(j.optJSONArray("man")), lista(j.optJSONArray("rim")))
     }
 
     // ------------------------------------------------------------ vettori in mezza precisione (base64)

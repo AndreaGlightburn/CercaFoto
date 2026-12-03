@@ -58,6 +58,7 @@ import javax.swing.JFileChooser
 import javax.swing.UIManager
 
 fun main() {
+    Registro.installa()
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
     application {
         Window(

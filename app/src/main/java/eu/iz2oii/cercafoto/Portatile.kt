@@ -33,9 +33,9 @@ object Portatile {
     }.getOrNull()
 
     /** Indici trovati in una cartella (anche in sottocartelle), ciascuno con il prefisso del punto in cui si trova */
-    class Indici(private val lista: List<Pair<String, IndicePortatile.Pacchetto>>) {
+    class Indici(private val lista: List<Pair<String, IndicePortatile.Consultabile>>) {
         val pacchetti get() = lista.map { it.second }
-        private fun cerca(rel: String, f: (IndicePortatile.Pacchetto, String) -> Any?): Any? {
+        private fun cerca(rel: String, f: (IndicePortatile.Consultabile, String) -> Any?): Any? {
             for ((pref, p) in lista) {
                 val sub = if (pref.isEmpty()) rel else if (rel.startsWith("$pref/", ignoreCase = true)) rel.substring(pref.length + 1) else continue
                 f(p, sub)?.let { return it }
@@ -48,17 +48,25 @@ object Portatile {
 
     /** Legge gli indici trovati durante la visita della cartella; ignora quelli scritti da questo telefono */
     fun carica(ctx: Context, tree: String, trovati: List<Uri>): Indici? {
-        val l = ArrayList<Pair<String, IndicePortatile.Pacchetto>>()
+        val l = ArrayList<Pair<String, IndicePortatile.Consultabile>>()
         val mio = dispositivo(ctx)
-        for (u in trovati) runCatching {
-            val p = ctx.contentResolver.openInputStream(u)!!.use { IndicePortatile.leggi(it.buffered()) }
-            if (p.dispositivo == mio) return@runCatching
+        for (u in trovati) try {
+            val p = ctx.contentResolver.openInputStream(u)!!.use { IndicePortatile.apri(it.buffered(1 shl 16), ctx.cacheDir, conClip = false) }
+            if (p.dispositivo == mio) { (p as? AutoCloseable)?.close(); return@runCatching }
             // prefisso = cartella che contiene ".cercafoto"
             val rel = relativo(tree, u) ?: return@runCatching
             val pref = rel.substringBeforeLast("/${IndicePortatile.CARTELLA}/", "").let { if (rel.startsWith("${IndicePortatile.CARTELLA}/")) "" else it }
             l += pref to p
+        } catch (t: Throwable) {
+            pref(ctx).edit().putString("portatile_err|$tree", (t.message ?: t.javaClass.simpleName).take(300)).apply()
+            Registro.scrivi(ctx, "Indice su disco non letto ($u)", t)
         }
         return if (l.isEmpty()) null else Indici(l.sortedByDescending { it.first.length })
+    }
+
+    /** Libera i file temporanei degli indici aperti */
+    fun chiudi(indici: Indici?) {
+        indici?.pacchetti?.forEach { (it as? AutoCloseable)?.let { c -> runCatching { c.close() } } }
     }
 
     /** uid delle persone degli indici -> persone locali (per uid, poi per nome; altrimenti nuove) */
@@ -111,7 +119,7 @@ object Portatile {
     private fun firma(db: Db, tree: String): String {
         val r = db.readableDatabase
         fun q(sql: String, vararg a: String) = r.rawQuery(sql, a).use { c -> if (c.moveToFirst()) (0 until c.columnCount).joinToString("/") { c.getString(it) ?: "" } else "" }
-        return q("SELECT COUNT(*), IFNULL(SUM(modificata),0), IFNULL(SUM(volti),0) FROM foto WHERE cartella = ?", tree) + "|" +
+        return "v${IndicePortatile.VERSIONE}|" + q("SELECT COUNT(*), IFNULL(SUM(modificata),0), IFNULL(SUM(volti),0) FROM foto WHERE cartella = ?", tree) + "|" +
             q("SELECT COUNT(*), IFNULL(SUM(v.persona_id),0) FROM volto v JOIN foto f ON f.id = v.foto_id WHERE f.cartella = ?", tree) + "|" +
             q("SELECT IFNULL(group_concat(id || nome, ','), '') FROM persona WHERE nome IS NOT NULL AND nome <> ''").hashCode() + "|" +
             q("SELECT IFNULL(group_concat(IFNULL(manuali,'') || IFNULL(rimosse,''), ','), '') FROM foto WHERE cartella = ?", tree).hashCode()
@@ -122,7 +130,7 @@ object Portatile {
         if (!attivo(ctx, tree)) return
         val f = firma(db, tree)
         if (pref(ctx).getString("firma|$tree", null) == f) return
-        val esito = runCatching {
+        val esito = try { Result.success(run {
             val r = db.readableDatabase
             // persone con nome e loro uid
             val uidDi = HashMap<Long, String>(); val persone = ArrayList<PersonaP>()
@@ -156,10 +164,13 @@ object Portatile {
                         c.getString(7)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(), c.getString(8)?.split(';')?.filter { it.isNotBlank() } ?: emptyList())
                 }
             }
-            val buf = java.io.ByteArrayOutputStream()
-            IndicePortatile.scrivi(IndicePortatile.Pacchetto("android", dispositivo(ctx), System.currentTimeMillis(), persone, foto, emptyList()), buf)
-            scriviFile(ctx, tree, buf.toByteArray())
-        }
+            // prima su un file temporaneo (niente copia intera in memoria), poi sul disco
+            val tmp = java.io.File.createTempFile("indice", ".gz", ctx.cacheDir)
+            try {
+                tmp.outputStream().buffered(1 shl 16).use { IndicePortatile.scrivi(IndicePortatile.Pacchetto("android", dispositivo(ctx), System.currentTimeMillis(), persone, foto, emptyList()), it) }
+                scriviFile(ctx, tree, tmp)
+            } finally { tmp.delete() }
+        }) } catch (t: Throwable) { Registro.scrivi(ctx, "Indice non scritto sul disco", t); Result.failure<Unit>(t) }
         pref(ctx).edit().apply {
             if (esito.isSuccess) { putString("firma|$tree", f); remove("portatile_err|$tree") }
             else putString("portatile_err|$tree", "Non riesco a scrivere sul disco: riaggiungi la cartella per dare il permesso di scrittura")
@@ -174,7 +185,7 @@ object Portatile {
         return null
     }
 
-    private fun scriviFile(ctx: Context, tree: String, dati: ByteArray) {
+    private fun scriviFile(ctx: Context, tree: String, dati: java.io.File) {
         val treeUri = Uri.parse(tree)
         val radice = DocumentsContract.getTreeDocumentId(treeUri)
         val cr = ctx.contentResolver
@@ -186,6 +197,6 @@ object Portatile {
         val file = figlio(ctx, treeUri, dirId, nome)?.let { DocumentsContract.buildDocumentUriUsingTree(treeUri, it) }
             ?: DocumentsContract.createDocument(cr, dir, "application/octet-stream", nome)
             ?: error("file non creato")
-        cr.openOutputStream(file, "wt")!!.use { it.write(dati) }
+        cr.openOutputStream(file, "wt")!!.use { o -> dati.inputStream().use { it.copyTo(o, 1 shl 16) } }
     }
 }

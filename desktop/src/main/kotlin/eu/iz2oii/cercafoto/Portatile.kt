@@ -32,7 +32,7 @@ object Portatile {
 
     /** "Impronta" dello stato della cartella: se non cambia non serve riscrivere l'indice */
     fun firma(cartella: String): String {
-        var s = ""
+        var s = "v${IndicePortatile.VERSIONE}|"
         Db.q("SELECT COUNT(*), IFNULL(MAX(id),0), IFNULL(SUM(modificata),0) FROM foto WHERE cartella = ?", cartella) { s += "${it.getLong(1)}/${it.getLong(2)}/${it.getLong(3)}" }
         Db.q("SELECT COUNT(*), IFNULL(SUM(v.persona_id),0) FROM volto v JOIN foto f ON f.id = v.foto_id WHERE f.cartella = ?", cartella) { s += "|${it.getLong(1)}/${it.getLong(2)}" }
         Db.q("SELECT group_concat(id || nome, ',') FROM persona WHERE nome IS NOT NULL AND nome <> ''") { s += "|" + (it.getString(1)?.hashCode() ?: 0) }
@@ -91,18 +91,20 @@ object Portatile {
     }
 
     /** Legge l'indice di un altro dispositivo nella radice della cartella (null se assente, illeggibile o scritto da questo PC) */
-    fun leggi(cartella: String): IndicePortatile.Pacchetto? {
+    fun leggi(cartella: String): IndicePortatile.Consultabile? {
         val dir = File(cartella, IndicePortatile.CARTELLA)
         val tutti = dir.listFiles { x -> x.isFile && IndicePortatile.eIndice(x.name) }?.sortedByDescending { it.lastModified() } ?: return null
         for (f in tutti) {
-            val p = runCatching { f.inputStream().buffered().use { IndicePortatile.leggi(it) } }.getOrNull() ?: continue
-            if (p.dispositivo != Impostazioni.dispositivo) return p   // il più recente scritto da un altro dispositivo
+            val p = try { f.inputStream().buffered(1 shl 16).use { IndicePortatile.apri(it, Percorsi.temp) } }
+                catch (t: Throwable) { Registro.scrivi("Indice ${f.absolutePath} non letto", t); continue }
+            if (p.dispositivo != Impostazioni.dispositivo) return p
+            (p as? AutoCloseable)?.close()   // il più recente scritto da un altro dispositivo
         }
         return null
     }
 
     /** uid delle persone dell'indice -> persone locali (per uid, poi per nome; altrimenti nuove) */
-    fun mappaPersone(p: IndicePortatile.Pacchetto): HashMap<String, Long> {
+    fun mappaPersone(p: IndicePortatile.Consultabile): HashMap<String, Long> {
         val locali = Db.caricaPersone()
         val uidLocali = HashMap<String, Long>()
         Db.q("SELECT id, uid FROM persona WHERE uid IS NOT NULL") { uidLocali[it.getString(2)] = it.getLong(1) }

@@ -109,7 +109,7 @@ object Indicizzatore {
         val daFare = file.filter { f -> noti[f.file.absolutePath].let { it == null || it.modificata != f.file.lastModified() || it.dimensione != f.file.length() } }
             .sortedByDescending { it.file.lastModified() }
         // indici portatili trovati sulle cartelle (scritti dal telefono o da un altro PC): niente rianalisi
-        val pacchetti = HashMap<String, IndicePortatile.Pacchetto>()
+        val pacchetti = HashMap<String, IndicePortatile.Consultabile>()
         val mappe = HashMap<String, Map<String, Long>>()
         for (c in daFare.map { it.cartella }.toSet()) runCatching { Portatile.leggi(c) }.getOrNull()?.let { pk -> pacchetti[c] = pk; mappe[c] = Portatile.mappaPersone(pk) }
         val dalIndice = AtomicInteger(0)
@@ -137,6 +137,7 @@ object Indicizzatore {
                 }.awaitAll()
             }
         }
+        pacchetti.values.forEach { (it as? AutoCloseable)?.let { c -> runCatching { c.close() } } }
         // video: tolti quelli spariti, analizzati i nuovi o modificati
         val notiV = Db.statiVideo()
         val presentiV = video.mapTo(HashSet()) { it.file.absolutePath }

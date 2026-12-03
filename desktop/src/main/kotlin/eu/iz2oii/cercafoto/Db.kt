@@ -15,6 +15,7 @@ object Percorsi {
     val miniature = File(base, "miniature").apply { mkdirs() }
     val volti = File(base, "volti").apply { mkdirs() }
     val fotogrammi = File(base, "fotogrammi").apply { mkdirs() }
+    val temp = File(base, "temp").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
     fun fotogramma(id: Long) = File(fotogrammi, "$id.jpg")
     fun miniatura(id: Long) = File(miniature, "$id.jpg")
     fun volto(id: Long) = File(volti, "$id.jpg")

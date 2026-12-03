@@ -1407,6 +1407,8 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
 
         CardVideo(vm)
 
+        CardErrori(av.attivo)
+
         if (accessoParziale(ctx)) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
@@ -1509,5 +1511,35 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
             confirmButton = { TextButton({ vm.azzeraEReindicizza(); confermaAzzera = false }) { Text("Rianalizza") } },
             dismissButton = { TextButton({ confermaAzzera = false }) { Text("Annulla") } },
         )
+    }
+}
+
+
+/** Registro locale degli errori dell'analisi: si può copiare per segnalarlo */
+@Composable
+private fun CardErrori(attivo: Boolean) {
+    val ctx = LocalContext.current
+    var testo by remember { mutableStateOf("") }
+    var saltati by remember { mutableStateOf(0) }
+    var aperto by remember { mutableStateOf(false) }
+    LaunchedEffect(attivo) { testo = Registro.leggi(ctx); saltati = Registro.saltati(ctx) }
+    if (testo.isBlank() && saltati == 0) return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Registro errori", fontWeight = FontWeight.Bold)
+            if (saltati > 0) Text("$saltati elementi saltati perché bloccavano l'analisi.", style = MaterialTheme.typography.bodySmall)
+            val ultimo = testo.trim().split("\n\n").lastOrNull()?.lines()?.take(if (aperto) 400 else 3)?.joinToString("\n") ?: ""
+            if (ultimo.isNotBlank()) Text(if (aperto) testo.trim().takeLast(20000) else ultimo, style = MaterialTheme.typography.bodySmall,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, modifier = Modifier.padding(vertical = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton({ aperto = !aperto }) { Text(if (aperto) "Riduci" else "Mostra tutto") }
+                TextButton({
+                    ctx.getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Cerca Foto errori", testo))
+                    android.widget.Toast.makeText(ctx, "Copiato", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("Copia") }
+                TextButton({ Registro.cancella(ctx); testo = ""; saltati = 0 }) { Text("Cancella") }
+            }
+        }
     }
 }
