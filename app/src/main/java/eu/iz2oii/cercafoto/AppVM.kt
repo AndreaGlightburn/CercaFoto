@@ -123,12 +123,25 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var ricaricaInCorso = false
+    private var ricaricaAncora = false
+
+    /** Un solo caricamento alla volta (più elenchi completi insieme esaurivano la memoria); le richieste intanto arrivate ne fanno uno solo dopo */
     fun ricarica() {
+        if (ricaricaInCorso) { ricaricaAncora = true; return }
+        ricaricaInCorso = true
         viewModelScope.launch {
-            val (f, p, c) = withContext(Dispatchers.IO) { Triple(db.caricaFoto(), db.caricaPersone(), db.conteggi()) }
-            foto.value = f; persone.value = p; conteggi.value = c; caricato.value = true
-            nVideo.value = withContext(Dispatchers.IO) { db.contaVideo() }
-            videoInAttesa.value = Impostazioni.videoInAttesa(getApplication())
+            try {
+                do {
+                    ricaricaAncora = false
+                    val (f, p, c) = withContext(Dispatchers.IO) { Triple(db.caricaFoto(), db.caricaPersone(), db.conteggi()) }
+                    foto.value = f; persone.value = p; conteggi.value = c; caricato.value = true
+                    nVideo.value = withContext(Dispatchers.IO) { db.contaVideo() }
+                    videoInAttesa.value = Impostazioni.videoInAttesa(getApplication())
+                } while (ricaricaAncora)
+            } catch (e: OutOfMemoryError) {
+                Registro.scrivi(getApplication(), "Memoria insufficiente caricando l'elenco delle foto", e)
+            } finally { ricaricaInCorso = false }
         }
     }
 

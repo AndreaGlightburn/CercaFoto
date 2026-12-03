@@ -31,7 +31,11 @@ object Registro {
         val app = ctx.applicationContext
         val prima = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { th, e ->
-            scrivi(app, "Chiusura per errore (${th.name})" + (pref(app).getString("in_corso", null)?.let { " durante $it" } ?: ""), e)
+            val inCorso = pref(app).getString("in_corso", null)
+            // se l'errore non viene dall'analisi (es. memoria finita nell'interfaccia) l'elemento in corso non ha colpa
+            val dallAnalisi = e.stackTraceToString().contains("Indicizzatore")
+            if (!dallAnalisi && inCorso != null) pref(app).edit().remove("in_corso").commit()
+            scrivi(app, "Chiusura per errore (${th.name})" + (inCorso?.let { if (dallAnalisi) " durante $it" else " (non dall'analisi)" } ?: ""), e)
             prima?.uncaughtException(th, e)
         }
     }

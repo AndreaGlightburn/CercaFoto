@@ -252,16 +252,20 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
     private inner class IndiciPigri(private val db: Db, private val trovati: Map<String, List<Uri>>) {
         private val indici = HashMap<String, Portatile.Indici?>()
         val mappe = HashMap<String, Map<String, Long>>()
-        fun di(c: String): Portatile.Indici? = indici.getOrPut(c) {
+        // attenzione: getOrPut rifarebbe il calcolo quando il risultato è null (indice assente o rifiutato)
+        fun di(c: String): Portatile.Indici? {
+            if (indici.containsKey(c)) return indici[c]
             val l = trovati[c]
-            if (l.isNullOrEmpty()) return@getOrPut null
             val k = "indice:$c"
-            if (Registro.salta(ctx, k)) return@getOrPut null
-            Registro.inizio(ctx, k)
-            try {
-                Portatile.carica(ctx, c, l)?.also { mappe[c] = Portatile.mappaPersone(db, it) }
-            } catch (t: Throwable) { Registro.scrivi(ctx, "Indice del disco non usato", t); null }
-            finally { Registro.fine(ctx) }
+            val r = if (l.isNullOrEmpty() || Registro.salta(ctx, k)) null else {
+                Registro.inizio(ctx, k)
+                try {
+                    Portatile.carica(ctx, c, l)?.also { mappe[c] = Portatile.mappaPersone(db, it) }
+                } catch (t: Throwable) { Registro.scrivi(ctx, "Indice del disco non usato", t); null }
+                finally { Registro.fine(ctx) }
+            }
+            indici[c] = r
+            return r
         }
         fun chiudi() { indici.values.forEach { Portatile.chiudi(it) }; indici.clear() }
     }

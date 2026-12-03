@@ -48,7 +48,7 @@ data class FotoIdx(
     val lon: Double? = null,
     val luogo: Int = 0,
 ) {
-    val testoManuali: String = Testo.normalizza(manuali.joinToString(" "))
+    val testoManuali: String = if (manuali.isEmpty()) "" else Testo.normalizza(manuali.joinToString(" "))
     val isVideo get() = video != null
 }
 
@@ -368,26 +368,35 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             }
         }
         val out = ArrayList<FotoIdx>()
+        // stringhe ripetute (cartelle, album, etichette, fotocamere) tenute in memoria una volta sola
+        val unico = HashMap<String, String>()
+        val uriVideo = HashMap<String, Uri>()
+        fun u(s: String?): String = if (s.isNullOrEmpty()) "" else unico.getOrPut(s) { s }
+        fun mappa(m: Map<String, Int>): Map<String, Int> = when (m.size) {
+            0 -> emptyMap(); 1 -> m.entries.first().let { java.util.Collections.singletonMap(u(it.key), it.value) }
+            else -> HashMap<String, Int>(m.size * 4 / 3 + 1).also { h -> for ((k, v) in m) h[u(k)] = v }
+        }
         db.rawQuery("SELECT f.id, f.data, f.nome, f.album, f.etichette, f.volti, f.sorriso, f.testo, f.colori, f.uri, f.cartella, f.manuali, f.rimosse, v.uri, f.tempo, v.durata, " +
             "f.fotocamera, f.lat, f.lon, f.luogo " +
             "FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 ORDER BY f.data DESC", null).use { c ->
             while (c.moveToNext()) {
-                val rimosse = c.getString(12)?.split(';')?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
-                val et = decodifica(c.getString(4)).filterKeys { it !in rimosse }
+                val rimosse = c.getString(12)?.takeIf { it.isNotBlank() }?.split(';')?.filter { it.isNotBlank() }?.map { u(it) }?.toSet() ?: emptySet()
+                val et = mappa(decodifica(c.getString(4)).let { m -> if (rimosse.isEmpty()) m else m.filterKeys { it !in rimosse } })
                 val testo = c.getString(7) ?: ""
+                val norm = if (testo.isEmpty()) "" else Testo.normalizza(testo).let { if (it == testo) testo else it }
                 out += FotoIdx(
                     id = c.getLong(0), data = c.getLong(1), nome = c.getString(2) ?: "",
-                    album = c.getString(3) ?: "", etichette = et, volti = c.getInt(5),
-                    sorriso = c.getFloat(6), testo = Testo.normalizza(testo), testoOriginale = testo,
+                    album = u(c.getString(3)), etichette = et, volti = c.getInt(5),
+                    sorriso = c.getFloat(6), testo = norm, testoOriginale = testo,
                     persone = pers[c.getLong(0)] ?: emptySet(),
-                    colori = decodifica(c.getString(8)),
+                    colori = mappa(decodifica(c.getString(8))),
                     attr = attr[c.getLong(0)] ?: emptyList(),
                     uri = uriDi(c.getLong(0), c.getString(9)),
-                    cartella = c.getString(10),
-                    manuali = c.getString(11)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(),
+                    cartella = c.getString(10)?.let { u(it) },
+                    manuali = c.getString(11)?.takeIf { it.isNotBlank() }?.split(';')?.filter { it.isNotBlank() } ?: emptyList(),
                     rimosse = rimosse,
-                    video = c.getString(13)?.let { Uri.parse(it) }, tempo = c.getLong(14), durata = c.getLong(15),
-                    fotocamera = c.getString(16) ?: "", lat = if (c.isNull(17)) null else c.getDouble(17), lon = if (c.isNull(18)) null else c.getDouble(18), luogo = c.getInt(19),
+                    video = c.getString(13)?.let { v -> uriVideo.getOrPut(v) { Uri.parse(v) } }, tempo = c.getLong(14), durata = c.getLong(15),
+                    fotocamera = u(c.getString(16)), lat = if (c.isNull(17)) null else c.getDouble(17), lon = if (c.isNull(18)) null else c.getDouble(18), luogo = c.getInt(19),
                 )
             }
         }
