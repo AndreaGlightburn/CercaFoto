@@ -365,7 +365,17 @@ fun SezioneEtaVolto(voltoId: Long) {
         testo = manuale?.let { (a, b) -> if (a == b) "${a.toInt()}" else "${a.toInt()}-${b.toInt()}" } ?: ""
     }
     val letta = Eta.leggiFascia(testo)
+    var sesso by remember(voltoId) { mutableStateOf<Float?>(null) }
+    LaunchedEffect(voltoId, foto) { sesso = withContext(Dispatchers.IO) { Db.sessoVolto(voltoId) } }
     Column(Modifier.padding(bottom = 8.dp)) {
+        Text("Sesso in questa foto", fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((v, n) in listOf(null to "Automatico", 1f to "Uomo", 0f to "Donna"))
+                FilterChip(sesso == v, { sesso = v; Stato.impostaSessoVolto(voltoId, v) }, label = { Text(n) })
+        }
+        attr?.let { a -> if (sesso == null) Text("Stima: " + (if (a.maschio > 0.6f) "uomo" else if (a.maschio < 0.4f) "donna" else "incerto") +
+            " (più sicura se il volto è in un gruppo con altre foto; per tutto il gruppo usa «Sesso» nella scheda della persona)", style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(8.dp))
         Text("Età in questa foto", fontWeight = FontWeight.Bold)
         Text(attr?.let { Eta.fascia(it.etaMin, it.etaMax, it.fonte) } ?: "Non stimata", style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {

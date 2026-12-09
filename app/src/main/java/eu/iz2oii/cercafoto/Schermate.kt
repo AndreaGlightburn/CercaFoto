@@ -758,7 +758,17 @@ fun SezioneEtaVolto(vm: AppVM, voltoId: Long) {
         testo = manuale?.let { (a, b) -> if (a == b) "${a.toInt()}" else "${a.toInt()}-${b.toInt()}" } ?: ""
     }
     val letta = Eta.leggiFascia(testo)
+    var sesso by remember(voltoId) { mutableStateOf<Float?>(null) }
+    LaunchedEffect(voltoId, foto) { sesso = vm.sessoVolto(voltoId) }
     Column(Modifier.padding(bottom = 8.dp)) {
+        Text("Sesso in questa foto", fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((v, n) in listOf(null to "Auto", 1f to "Uomo", 0f to "Donna"))
+                FilterChip(sesso == v, { sesso = v; vm.impostaSessoVolto(voltoId, v) }, label = { Text(n) })
+        }
+        attr?.let { a -> if (sesso == null) Text("Stima: " + (if (a.maschio > 0.6f) "uomo" else if (a.maschio < 0.4f) "donna" else "incerto") +
+            ". Per tutto il gruppo usa «Sesso» nella scheda della persona.", style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(8.dp))
         Text("Età in questa foto", fontWeight = FontWeight.Bold)
         Text(attr?.let { Eta.fascia(it.etaMin, it.etaMax, it.fonte) } ?: "Non stimata", style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1124,6 +1134,10 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
         Row(Modifier.padding(horizontal = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ dialogoNome = true }) { Text(if (p.nome == null) "Dai un nome" else "Rinomina") }
             OutlinedButton({ dialogoNascita = true }) { Text(p.nascita?.let { "Nato/a: $it" } ?: "Nascita…") }
+            // un tocco cambia: automatico → uomo → donna → automatico
+            OutlinedButton({ vm.impostaSesso(p.id, when (p.sesso) { null -> 1f; 1f -> 0f; else -> null }) }) {
+                Text("Sesso: " + when (p.sesso) { null -> "auto"; 1f -> "uomo"; else -> "donna" })
+            }
             OutlinedButton({ dialogoUnisci = true }) { Text("Unisci a…") }
             OutlinedButton({ vm.nascondi(p.id, !p.nascosta) }) { Text(if (p.nascosta) "Mostra" else "Nascondi") }
         }

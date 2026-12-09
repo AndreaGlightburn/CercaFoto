@@ -62,7 +62,7 @@ data class FotoIdx(
     val isVideo get() = video != null
 }
 
-data class Persona(val id: Long, val nome: String?, val foto: Int, val nascosta: Boolean, val coverVolto: Long, val coverFoto: Long, val nascita: String? = null)
+data class Persona(val id: Long, val nome: String?, val foto: Int, val nascosta: Boolean, val coverVolto: Long, val coverFoto: Long, val nascita: String? = null, val sesso: Float? = null)
 
 data class VoltoInfo(val id: Long, val persona: Long, val l: Float, val t: Float, val r: Float, val b: Float, val conVettore: Boolean, val manuale: Boolean)
 
@@ -119,7 +119,8 @@ object Db {
             for (col in listOf("fotocamera TEXT", "lat REAL", "lon REAL", "luogo INTEGER DEFAULT 0", "metaver INTEGER DEFAULT 0"))
                 runCatching { s.execute("ALTER TABLE foto ADD COLUMN $col") }
             // v6: età coerenti (fascia a mano, data di nascita, data di scatto) e tipo di capo
-            for (col in listOf("eta_min REAL", "eta_max REAL", "capo TEXT")) runCatching { s.execute("ALTER TABLE volto ADD COLUMN $col") }
+            for (col in listOf("eta_min REAL", "eta_max REAL", "capo TEXT", "sesso REAL")) runCatching { s.execute("ALTER TABLE volto ADD COLUMN $col") }
+            runCatching { s.execute("ALTER TABLE persona ADD COLUMN sesso REAL") }
             for (col in listOf("data_exif INTEGER DEFAULT 0", "attrver INTEGER DEFAULT 0")) runCatching { s.execute("ALTER TABLE foto ADD COLUMN $col") }
             runCatching { s.execute("ALTER TABLE persona ADD COLUMN nascita TEXT") }
             s.execute("CREATE TABLE IF NOT EXISTS esempio_zona(id INTEGER PRIMARY KEY AUTOINCREMENT, filtro_id INTEGER, foto_id INTEGER, l REAL, t REAL, r REAL, b REAL, giusto INTEGER, vettore BLOB)")
@@ -255,22 +256,24 @@ object Db {
         // età rese coerenti: fascia a mano, data di nascita della persona, data di scatto, mediana delle altre foto
         class Riga(val foto: Long, val id: Long, val persona: Long, val maschio: Float, val capelli: String?, val abiti: String?, val capo: String?, val area: Float)
         val righe = ArrayList<Riga>(); val facce = ArrayList<Eta.Faccia>()
-        q("SELECT v.foto_id, v.persona_id, v.eta, v.maschio, v.capelli, v.abiti, v.area, v.id, v.eta_min, v.eta_max, v.capo, f.data, IFNULL(f.data_exif, 0) " +
+        q("SELECT v.foto_id, v.persona_id, v.eta, v.maschio, v.capelli, v.abiti, v.area, v.id, v.eta_min, v.eta_max, v.capo, f.data, IFNULL(f.data_exif, 0), v.sesso " +
             "FROM volto v JOIN foto f ON f.id = v.foto_id") { r ->
             val f = r.getLong(1); val p = r.getLong(2)
             if (p > 0) pers.getOrPut(f) { mutableSetOf() }.add(p)
             val eta = r.floatN(3); val mn = r.floatN(9); val mx = r.floatN(10)
             if (eta != null || (mn != null && mx != null)) {
                 righe += Riga(f, r.getLong(8), p, r.floatN(4) ?: 0.5f, r.getString(5), r.getString(6), r.getString(11), r.getFloat(7))
-                facce += Eta.Faccia(p, eta, r.getFloat(7), r.getLong(12), r.getLong(13), mn, mx)
+                facce += Eta.Faccia(p, eta, r.getFloat(7), r.getLong(12), r.getLong(13), mn, mx, r.floatN(4) ?: 0.5f, r.floatN(14))
             }
         }
         val nascite = HashMap<Long, Long>()
         q("SELECT id, nascita FROM persona WHERE nascita IS NOT NULL AND nascita <> ''") { r -> Eta.nascitaMs(r.getString(2))?.let { nascite[r.getLong(1)] = it } }
-        val esiti = Eta.calcola(facce, nascite)
+        val sessi = HashMap<Long, Float>()
+        q("SELECT id, sesso FROM persona WHERE sesso IS NOT NULL") { r -> sessi[r.getLong(1)] = r.getFloat(2) }
+        val esiti = Eta.calcola(facce, nascite, sessi)
         for ((i, x) in righe.withIndex()) {
             val e = esiti[i] ?: continue
-            attr.getOrPut(x.foto) { mutableListOf() }.add(VoltoAttr(x.persona, e.eta, x.maschio, x.capelli, x.abiti, x.area, e.min, e.max, e.fonte, x.id, x.capo))
+            attr.getOrPut(x.foto) { mutableListOf() }.add(VoltoAttr(x.persona, e.eta, e.maschio, x.capelli, x.abiti, x.area, e.min, e.max, e.fonte, x.id, x.capo))
         }
         val out = ArrayList<FotoIdx>()
         q("SELECT f.id, f.data, f.nome, f.album, f.volti, f.sorriso, f.colori, f.percorso, f.cartella, f.manuali, f.rimosse, f.etichette, v.percorso, f.tempo, v.durata, " +
@@ -365,8 +368,8 @@ object Db {
 
     fun caricaPersone(): List<Persona> {
         val out = ArrayList<Persona>()
-        q("SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, p.nascita FROM persona p LEFT JOIN volto v ON v.id = p.copertina ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC") { r ->
-            out += Persona(r.getLong(1), r.getString(2)?.takeIf { it.isNotBlank() }, r.getInt(3), r.getInt(4) == 1, r.getLong(5), r.getLong(6), r.getString(7)?.takeIf { it.isNotBlank() })
+        q("SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, p.nascita, p.sesso FROM persona p LEFT JOIN volto v ON v.id = p.copertina ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC") { r ->
+            out += Persona(r.getLong(1), r.getString(2)?.takeIf { it.isNotBlank() }, r.getInt(3), r.getInt(4) == 1, r.getLong(5), r.getLong(6), r.getString(7)?.takeIf { it.isNotBlank() }, r.floatN(8))
         }
         return out
     }
@@ -424,8 +427,20 @@ object Db {
     // ------------------------------------------------------------ età e attributi
 
     /** versione del calcolo degli attributi dei volti (età mediata, abiti dal busto) */
-    const val ATTRVER = 1
+    const val ATTRVER = 2   // 2 = anche sesso con seconda opinione CLIP
     fun impostaNascita(personaId: Long, nascita: String?) = u("UPDATE persona SET nascita = ? WHERE id = ?", nascita?.trim()?.ifBlank { null }, personaId)
+    fun impostaSesso(personaId: Long, maschio: Float?) = u("UPDATE persona SET sesso = ? WHERE id = ?", maschio, personaId)
+    fun impostaSessoVolto(voltoId: Long, maschio: Float?) = u("UPDATE volto SET sesso = ? WHERE id = ?", maschio, voltoId)
+    fun sessoVolto(voltoId: Long): Float? { var r: Float? = null; q("SELECT sesso FROM volto WHERE id = ? AND sesso IS NOT NULL", voltoId) { r = it.getFloat(1) }; return r }
+
+    /** foto di una persona di cui non è ancora stata letta la data di scatto: (id, percorso, video_id) */
+    fun senzaMetaDi(personaId: Long): List<Triple<Long, String, Long>> {
+        val l = ArrayList<Triple<Long, String, Long>>()
+        q("SELECT DISTINCT f.id, IFNULL(v.percorso, f.percorso), f.video_id FROM foto f JOIN volto x ON x.foto_id = f.id LEFT JOIN video v ON v.id = f.video_id AND f.video_id > 0 " +
+            "WHERE x.persona_id = ? AND f.metaver < 2", personaId) { l += Triple(it.getLong(1), it.getString(2), it.getLong(3)) }
+        return l
+    }
+
     fun impostaEtaVolto(voltoId: Long, min: Float?, max: Float?) = u("UPDATE volto SET eta_min = ?, eta_max = ? WHERE id = ?", min, max, voltoId)
     fun etaVolto(voltoId: Long): Pair<Float, Float>? {
         var r: Pair<Float, Float>? = null

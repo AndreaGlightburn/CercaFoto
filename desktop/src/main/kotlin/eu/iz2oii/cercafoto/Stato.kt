@@ -186,7 +186,16 @@ object Stato {
 
     // ------------------------------------------------------------ persone
     fun rinomina(id: Long, nome: String) = op { Db.rinomina(id, nome) }
-    fun impostaNascita(id: Long, nascita: String?) = op { Db.impostaNascita(id, nascita) }
+    /** con la data di nascita servono le date di scatto delle sue foto: si leggono subito, senza aspettare l'indicizzazione */
+    fun impostaNascita(id: Long, nascita: String?) = op {
+        Db.impostaNascita(id, nascita)
+        if (nascita != null) for ((fid, percorso, vid) in Db.senzaMetaDi(id)) runCatching {
+            val f = java.io.File(percorso)
+            if (f.exists()) Db.salvaMeta(fid, if (vid > 0) Video.info(f).let { v -> Immagini.Meta("", v?.lat, v?.lon, v?.creazione) } else Immagini.meta(f))
+        }
+    }
+    fun impostaSesso(id: Long, maschio: Float?) = op { Db.impostaSesso(id, maschio) }
+    fun impostaSessoVolto(voltoId: Long, maschio: Float?) = op { Db.impostaSessoVolto(voltoId, maschio) }
     fun impostaEtaVolto(voltoId: Long, min: Float?, max: Float?) = op { Db.impostaEtaVolto(voltoId, min, max) }
     fun nascondi(id: Long, s: Boolean) = op { Db.nascondi(id, s) }
     fun unisci(dest: Long, src: Long) = op { Db.unisci(dest, src) }

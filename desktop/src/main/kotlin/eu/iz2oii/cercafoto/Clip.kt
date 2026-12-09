@@ -217,6 +217,14 @@ object Clip {
         return colore to (if (pk[kMax] >= 0.5f) CAPI[kMax].first else null)
     }
 
+    private val vettoriSesso by lazy { testo(listOf("a photo of a man", "a photo of a boy", "a photo of a woman", "a photo of a girl")) }
+
+    /** Probabilità che il volto (ritaglio con un po' di contorno) sia di un maschio */
+    fun maschio(e: FloatArray): Float {
+        val p = probabilita(e, vettoriSesso)
+        return p[0] + p[1]
+    }
+
     private var ultimaQuery: Pair<String, FloatArray>? = null
 
     /** Punteggio di ogni foto per una descrizione; restituisce solo quelle pertinenti, dalla migliore */

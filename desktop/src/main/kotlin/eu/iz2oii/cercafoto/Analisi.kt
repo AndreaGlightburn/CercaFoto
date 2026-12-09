@@ -292,6 +292,19 @@ object Modelli {
         return if (letture.size == 3) (letture[0] + 2 * letture[1] + letture[2]) / 4f else letture.average().toFloat()
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun sesso1(volto: BufferedImage): Float {
+        val g = (esegui(sessoM, rgb01(volto, 128), longArrayOf(1, 128, 128, 3)) as Array<FloatArray>)[0]
+        val tot = g[0] + g[1]
+        return if (tot > 0f) g[0] / tot else 0.5f
+    }
+
+    /** Probabilità maschio: media di ritaglio normale e specchiato */
+    fun sessoMedio(img: BufferedImage, l: Float, t: Float, r: Float, b: Float): Float? {
+        val c = Immagini.ritaglia(img, l, t, r, b, 0.1f) ?: return null
+        return (sesso1(c) + sesso1(specchia(c))) / 2f
+    }
+
     /** (età in anni, probabilità maschio) */
     fun etaSesso(volto: BufferedImage): Pair<Float, Float> {
         val e = eta1(volto) / 116f
@@ -419,9 +432,12 @@ object Analisi {
 
     /** Età (media di più letture), sesso, capelli, colore e tipo degli abiti di un volto */
     fun attributi(img: BufferedImage, l: Float, t: Float, r: Float, b: Float, altri: List<FloatArray>): Attributi? = runCatching {
-        val c = Immagini.ritaglia(img, l, t, r, b, 0.1f)!!
-        val (_, m) = Modelli.etaSesso(c)
         val eta = Modelli.etaMedia(img, l, t, r, b)!!
+        var m = Modelli.sessoMedio(img, l, t, r, b)!!
+        // seconda opinione dal modello della ricerca libera, più robusto con volti di profilo, piccoli o con occhiali
+        if (Clip.disponibile) Immagini.ritaglia(img, l, t, r, b, 0.35f)?.let { c ->
+            runCatching { Clip.maschio(Clip.immagine(c)) }.getOrNull()?.let { pc -> m = 0.35f * m + 0.65f * pc }
+        }
         var abiti = Colori.abiti(img, l, t, r, b, altri)
         var capo: String? = null
         if (Clip.disponibile) Colori.busto(img.width, img.height, l, t, r, b, altri)?.let { z ->

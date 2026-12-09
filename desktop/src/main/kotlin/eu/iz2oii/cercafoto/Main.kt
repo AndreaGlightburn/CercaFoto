@@ -760,6 +760,11 @@ fun SchermataPersona(id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit, indietro:
             Spacer(Modifier.width(6.dp))
             OutlinedButton({ nascita = true }) { Text(p.nascita?.let { "Nato/a: $it" } ?: "Data di nascita…") }
             Spacer(Modifier.width(6.dp))
+            // un clic cambia: automatico → uomo → donna → automatico
+            OutlinedButton({ Stato.impostaSesso(p.id, when (p.sesso) { null -> 1f; 1f -> 0f; else -> null }) }) {
+                Text("Sesso: " + when (p.sesso) { null -> "automatico"; 1f -> "uomo"; else -> "donna" })
+            }
+            Spacer(Modifier.width(6.dp))
             OutlinedButton({ unisci = true }) { Text("Unisci a…") }
             Spacer(Modifier.width(6.dp))
             OutlinedButton({ Stato.nascondi(p.id, !p.nascosta) }) { Text(if (p.nascosta) "Mostra" else "Nascondi") }

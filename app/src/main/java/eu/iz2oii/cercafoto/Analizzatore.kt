@@ -66,6 +66,7 @@ class Analizzatore(ctx: Context, ocr: Boolean, minVolto: Float = 0.05f) : Closea
         val (e1, maschio) = etaSesso.stima(crop)
         val spec = Bitmap.createBitmap(crop, 0, 0, crop.width, crop.height, android.graphics.Matrix().apply { preScale(-1f, 1f) }, false)
         val e2 = etaSesso.soloEta(spec)
+        val maschioMedio = (maschio + etaSesso.soloSesso(spec)) / 2f
         if (spec !== crop) spec.recycle()
         crop.recycle()
         val largo = ritaglio(0.22f)
@@ -73,7 +74,7 @@ class Analizzatore(ctx: Context, ocr: Boolean, minVolto: Float = 0.05f) : Closea
         largo.recycle()
         val l3 = listOf(e1, e2, e3).sorted()
         val eta = (l3[0] + 2 * l3[1] + l3[2]) / 4f
-        Attributi(eta, maschio, Colori.capelli(bmp, l, t, r, b), Colori.abiti(bmp, l, t, r, b, altri))
+        Attributi(eta, maschioMedio, Colori.capelli(bmp, l, t, r, b), Colori.abiti(bmp, l, t, r, b, altri))
     }.getOrNull()
 
     fun colori(bmp: Bitmap) = Colori.foto(bmp)
@@ -145,6 +146,14 @@ class EtaSesso(ctx: Context) : Closeable {
         sesso.run(inSesso, os)
         val tot = os[0][0] + os[0][1]
         return (oe[0][0] * 116f) to (if (tot > 0f) os[0][0] / tot else 0.5f)
+    }
+
+    fun soloSesso(volto: Bitmap): Float {
+        riempi(volto, 128, inSesso)
+        val os = Array(1) { FloatArray(2) }
+        sesso.run(inSesso, os)
+        val tot = os[0][0] + os[0][1]
+        return if (tot > 0f) os[0][0] / tot else 0.5f
     }
 
     fun soloEta(volto: Bitmap): Float {

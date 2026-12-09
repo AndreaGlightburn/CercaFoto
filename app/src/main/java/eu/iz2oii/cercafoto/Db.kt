@@ -68,6 +68,7 @@ data class Persona(
     val l: Float, val t: Float, val r: Float, val b: Float,
     val coverUri: Uri,
     val nascita: String? = null,
+    val sesso: Float? = null,
 )
 
 /** Un volto di una foto, per il visore */
@@ -86,7 +87,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 9) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 10) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -121,7 +122,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 9)
+        onUpgrade(db, 1, 10)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -164,6 +165,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             for (col in listOf("eta_min REAL", "eta_max REAL", "capo TEXT")) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN $col") }
             runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN data_exif INTEGER DEFAULT 0") }
             runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
+        }
+        if (o < 10) {
+            // sesso indicato a mano per volto e per persona
+            runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN sesso REAL") }
+            runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN sesso REAL") }
         }
         if (o < 4) {
             // scambio con l'app Windows: identificativo stabile delle persone e impronta dei file
@@ -372,7 +378,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         // età rese coerenti: fascia a mano, data di nascita della persona, data di scatto, mediana delle altre foto
         class Riga(val foto: Long, val id: Long, val persona: Long, val maschio: Float, val capelli: String?, val abiti: String?, val capo: String?, val area: Float)
         val righe = ArrayList<Riga>(); val facce = ArrayList<Eta.Faccia>()
-        db.rawQuery("SELECT v.foto_id, v.persona_id, v.eta, v.maschio, v.capelli, v.abiti, v.area, v.id, v.eta_min, v.eta_max, v.capo, f.data, IFNULL(f.data_exif, 0) " +
+        db.rawQuery("SELECT v.foto_id, v.persona_id, v.eta, v.maschio, v.capelli, v.abiti, v.area, v.id, v.eta_min, v.eta_max, v.capo, f.data, IFNULL(f.data_exif, 0), v.sesso " +
             "FROM volto v JOIN foto f ON f.id = v.foto_id", null).use { c ->
             while (c.moveToNext()) {
                 val f = c.getLong(0); val p = c.getLong(1)
@@ -381,7 +387,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
                 val mn = if (c.isNull(8)) null else c.getFloat(8); val mx = if (c.isNull(9)) null else c.getFloat(9)
                 if (eta != null || (mn != null && mx != null)) {
                     righe += Riga(f, c.getLong(7), p, if (c.isNull(3)) 0.5f else c.getFloat(3), c.getString(4), c.getString(5), c.getString(10), c.getFloat(6))
-                    facce += Eta.Faccia(p, eta, c.getFloat(6), c.getLong(11), c.getLong(12), mn, mx)
+                    facce += Eta.Faccia(p, eta, c.getFloat(6), c.getLong(11), c.getLong(12), mn, mx,
+                        if (c.isNull(3)) 0.5f else c.getFloat(3), if (c.isNull(13)) null else c.getFloat(13))
                 }
             }
         }
@@ -389,10 +396,12 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.rawQuery("SELECT id, nascita FROM persona WHERE nascita IS NOT NULL AND nascita <> ''", null).use { c ->
             while (c.moveToNext()) Eta.nascitaMs(c.getString(1))?.let { nascite[c.getLong(0)] = it }
         }
-        val esiti = Eta.calcola(facce, nascite)
+        val sessi = HashMap<Long, Float>()
+        db.rawQuery("SELECT id, sesso FROM persona WHERE sesso IS NOT NULL", null).use { c -> while (c.moveToNext()) sessi[c.getLong(0)] = c.getFloat(1) }
+        val esiti = Eta.calcola(facce, nascite, sessi)
         for ((i, x) in righe.withIndex()) {
             val e = esiti[i] ?: continue
-            attr.getOrPut(x.foto) { mutableListOf() }.add(VoltoAttr(x.persona, e.eta, x.maschio, x.capelli, x.abiti, x.area, e.min, e.max, e.fonte, x.id, x.capo))
+            attr.getOrPut(x.foto) { mutableListOf() }.add(VoltoAttr(x.persona, e.eta, e.maschio, x.capelli, x.abiti, x.area, e.min, e.max, e.fonte, x.id, x.capo))
         }
         val out = ArrayList<FotoIdx>()
         // stringhe ripetute (cartelle, album, etichette, fotocamere) tenute in memoria una volta sola
@@ -433,13 +442,13 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
     fun caricaPersone(): List<Persona> {
         val out = ArrayList<Persona>()
         readableDatabase.rawQuery(
-            "SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, v.l, v.t, v.r, v.b, f.uri, p.nascita FROM persona p LEFT JOIN volto v ON v.id = p.copertina LEFT JOIN foto f ON f.id = v.foto_id ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC",
+            "SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, v.l, v.t, v.r, v.b, f.uri, p.nascita, p.sesso FROM persona p LEFT JOIN volto v ON v.id = p.copertina LEFT JOIN foto f ON f.id = v.foto_id ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC",
             null
         ).use { c ->
             while (c.moveToNext()) out += Persona(
                 c.getLong(0), c.getString(1)?.takeIf { it.isNotBlank() }, c.getInt(2), c.getInt(3) == 1,
                 c.getLong(4), c.getLong(5), c.getFloat(6), c.getFloat(7), c.getFloat(8), c.getFloat(9),
-                uriDi(c.getLong(5), c.getString(10)), c.getString(11)?.takeIf { it.isNotBlank() }
+                uriDi(c.getLong(5), c.getString(10)), c.getString(11)?.takeIf { it.isNotBlank() }, if (c.isNull(12)) null else c.getFloat(12)
             )
         }
         return out
@@ -515,6 +524,28 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
     fun impostaNascita(personaId: Long, nascita: String?) {
         writableDatabase.update("persona", ContentValues().apply { val n = nascita?.trim()?.ifBlank { null }; if (n == null) putNull("nascita") else put("nascita", n) },
             "id=?", arrayOf(personaId.toString()))
+    }
+
+    fun impostaSesso(personaId: Long, maschio: Float?) {
+        writableDatabase.update("persona", ContentValues().apply { if (maschio == null) putNull("sesso") else put("sesso", maschio) }, "id=?", arrayOf(personaId.toString()))
+    }
+    fun impostaSessoVolto(voltoId: Long, maschio: Float?) {
+        writableDatabase.update("volto", ContentValues().apply { if (maschio == null) putNull("sesso") else put("sesso", maschio) }, "id=?", arrayOf(voltoId.toString()))
+    }
+    fun sessoVolto(voltoId: Long): Float? =
+        readableDatabase.rawQuery("SELECT sesso FROM volto WHERE id = ? AND sesso IS NOT NULL", arrayOf(voltoId.toString())).use { c -> if (c.moveToFirst()) c.getFloat(0) else null }
+
+    /** foto di una persona senza data di scatto letta */
+    fun senzaMetaDi(personaId: Long): List<SenzaMeta> {
+        val l = ArrayList<SenzaMeta>()
+        readableDatabase.rawQuery("SELECT DISTINCT f.id, f.uri, f.cartella, v.uri FROM foto f JOIN volto x ON x.foto_id = f.id " +
+            "LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 WHERE x.persona_id = ? AND f.metaver < 2", arrayOf(personaId.toString())).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                l += SenzaMeta(id, c.getString(1)?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) } ?: uriFoto(id), c.getString(2), c.getString(3)?.let { Uri.parse(it) })
+            }
+        }
+        return l
     }
 
     fun impostaEtaVolto(voltoId: Long, min: Float?, max: Float?) {

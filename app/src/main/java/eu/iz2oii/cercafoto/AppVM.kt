@@ -153,7 +153,17 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun rinomina(id: Long, nome: String) = op { db.rinomina(id, nome) }
-    fun impostaNascita(id: Long, nascita: String?) = op { db.impostaNascita(id, nascita) }
+    /** con la data di nascita servono le date di scatto delle sue foto: lette subito, senza aspettare l'indicizzazione */
+    fun impostaNascita(id: Long, nascita: String?) = op {
+        db.impostaNascita(id, nascita)
+        if (nascita != null) for (x in db.senzaMetaDi(id)) runCatching {
+            val m = x.video?.let { Metadati.metaVideo(getApplication(), it) } ?: Metadati.meta(getApplication(), x.uri, x.cartella)
+            db.salvaMeta(x.id, m)
+        }
+    }
+    fun impostaSesso(id: Long, maschio: Float?) = op { db.impostaSesso(id, maschio) }
+    fun impostaSessoVolto(voltoId: Long, maschio: Float?) = op { db.impostaSessoVolto(voltoId, maschio) }
+    suspend fun sessoVolto(voltoId: Long) = withContext(Dispatchers.IO) { runCatching { db.sessoVolto(voltoId) }.getOrNull() }
     fun impostaEtaVolto(voltoId: Long, min: Float?, max: Float?) = op { db.impostaEtaVolto(voltoId, min, max) }
     suspend fun etaVolto(voltoId: Long) = withContext(Dispatchers.IO) { runCatching { db.etaVolto(voltoId) }.getOrNull() }
 

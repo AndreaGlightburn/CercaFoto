@@ -95,6 +95,24 @@ object Indicizzatore {
 
     fun ferma() { lavoro?.cancel() }
 
+    /** metadati (fotocamera, GPS, località, data di scatto): veloci, anche per le foto indicizzate con le versioni precedenti */
+    private suspend fun faseMetadati() {
+        val senzaMeta = Db.senzaMeta()
+        if (senzaMeta.isNotEmpty() && kotlinx.coroutines.currentCoroutineContext().isActive) {
+            stato.value = Avanzamento(true, "metadati", 0, senzaMeta.size)
+            val perVideo = HashMap<Long, Immagini.Meta>()
+            for ((i, x) in senzaMeta.withIndex()) {
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
+                val (id, percorso, vid) = x
+                if (!File(percorso).exists()) continue      // disco scollegato: si legge quando torna
+                val m = if (vid > 0) perVideo.getOrPut(vid) { Video.info(File(percorso)).let { v -> Immagini.Meta("", v?.lat, v?.lon, v?.creazione) } }
+                    else Immagini.meta(File(percorso))
+                runCatching { Db.salvaMeta(id, m) }
+                if (i % 50 == 0) stato.value = Avanzamento(true, "metadati", i, senzaMeta.size)
+            }
+        }
+    }
+
     private suspend fun indicizza() {
         stato.value = Avanzamento(true, "lettura")
         val cartelle = Impostazioni.cartelle
@@ -112,6 +130,8 @@ object Indicizzatore {
         val pacchetti = HashMap<String, IndicePortatile.Consultabile>()
         val mappe = HashMap<String, Map<String, Long>>()
         for (c in daFare.map { it.cartella }.toSet()) runCatching { Portatile.leggi(c) }.getOrNull()?.let { pk -> pacchetti[c] = pk; mappe[c] = Portatile.mappaPersone(pk) }
+        // prima le date di scatto delle foto già note: servono subito per le età (data di nascita)
+        faseMetadati()
         val dalIndice = AtomicInteger(0)
         val fatte = AtomicInteger(0)
         stato.value = Avanzamento(true, "analisi", 0, daFare.size)
@@ -126,9 +146,11 @@ object Indicizzatore {
                         if (x != null && runCatching { Portatile.usa(ff, x, mappe[ff.cartella] ?: emptyMap()) }.getOrDefault(false)) dalIndice.incrementAndGet()
                         else runCatching {
                             val r = Analisi.analizza(f)
-                            val data = Immagini.dataScatto(f) ?: f.lastModified()
+                            val scatto = Immagini.dataScatto(f)
+                            val data = scatto ?: f.lastModified()
                             val id = Db.salva(f.absolutePath, ff.cartella, f.name, f.parentFile?.name ?: "", data, f.lastModified(), f.length(),
                                 r?.volti ?: emptyList(), r?.sorriso ?: 0f, r?.colori ?: emptyMap(), r?.clip ?: (if (Clip.disponibile) FloatArray(0) else null), r?.etichette ?: emptyMap())
+                            if (scatto != null) Db.u("UPDATE foto SET data_exif = ? WHERE id = ?", scatto, id)
                             r?.miniatura?.let { Percorsi.miniatura(id).writeBytes(it) }
                         }
                         val n = fatte.incrementAndGet()
@@ -174,20 +196,7 @@ object Indicizzatore {
             }
         }
         ultimoDalIndice = dalIndice.get()
-        // metadati (fotocamera, GPS, località): veloci, anche per le foto indicizzate con le versioni precedenti
-        val senzaMeta = Db.senzaMeta()
-        if (senzaMeta.isNotEmpty() && kotlinx.coroutines.currentCoroutineContext().isActive) {
-            stato.value = Avanzamento(true, "metadati", 0, senzaMeta.size)
-            val perVideo = HashMap<Long, Immagini.Meta>()
-            for ((i, x) in senzaMeta.withIndex()) {
-                if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
-                val (id, percorso, vid) = x
-                val m = if (vid > 0) perVideo.getOrPut(vid) { Video.info(File(percorso)).let { v -> Immagini.Meta("", v?.lat, v?.lon, v?.creazione) } }
-                    else Immagini.meta(File(percorso))
-                runCatching { Db.salvaMeta(id, m) }
-                if (i % 50 == 0) stato.value = Avanzamento(true, "metadati", i, senzaMeta.size)
-            }
-        }
+        faseMetadati()
         // attributi dei volti col metodo nuovo (età media di più letture, abiti dal busto, tipo di capo): solo foto con volti
         val senzaAttr = Db.senzaAttr()
         if (senzaAttr.isNotEmpty() && kotlinx.coroutines.currentCoroutineContext().isActive) {

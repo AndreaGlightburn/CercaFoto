@@ -48,9 +48,33 @@ object Eta {
         val data: Long,           // data della foto usata dall'app (può essere quella del file)
         val dataCerta: Long,      // data di scatto letta dai metadati, 0 se assente
         val min: Float?, val max: Float?,   // fascia inserita a mano
+        val maschio: Float = 0.5f,          // stima del modello (probabilità maschio)
+        val sesso: Float? = null,           // sesso indicato a mano per questo volto (1 uomo, 0 donna)
     ) { val affidabile get() = area >= 0.003f }
 
-    class Esito(val eta: Float, val min: Float, val max: Float, val fonte: Int)
+    class Esito(val eta: Float, val min: Float, val max: Float, val fonte: Int, val maschio: Float = 0.5f)
+
+    /**
+     * Sesso coerente per persona: a mano sul volto > a mano sulla persona > media dei volti della persona (il sesso non cambia
+     * da una foto all'altra, quindi gli errori isolati spariscono) > stima del singolo volto.
+     */
+    fun sessi(facce: List<Faccia>, aMano: Map<Long, Float>): FloatArray {
+        val medie = HashMap<Long, Float>()
+        for ((p, l) in facce.filter { it.persona > 0 }.groupBy { it.persona }) {
+            if (p in aMano) continue
+            val manuali = l.mapNotNull { it.sesso }
+            if (manuali.isNotEmpty()) { medie[p] = manuali.average().toFloat(); continue }
+            if (l.size < 2) continue
+            var s = 0.0; var w = 0.0
+            for (f in l) { val k = if (f.affidabile) 1.0 else 0.3; s += f.maschio * k; w += k }
+            val m = (s / w).toFloat()
+            medie[p] = if (m > 0.6f) 0.95f else if (m < 0.4f) 0.05f else m
+        }
+        return FloatArray(facce.size) { i ->
+            val f = facce[i]
+            f.sesso ?: (if (f.persona > 0) aMano[f.persona] ?: medie[f.persona] else null) ?: f.maschio
+        }
+    }
 
     private fun mediana(l: List<Double>): Double { val s = l.sorted(); return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2 }
 
@@ -70,7 +94,12 @@ object Eta {
         return out
     }
 
-    fun calcola(facce: List<Faccia>, nascite: Map<Long, Long>): List<Esito?> {
+    fun calcola(facce: List<Faccia>, nascite: Map<Long, Long>, sessiAMano: Map<Long, Float> = emptyMap()): List<Esito?> {
+        val sx = sessi(facce, sessiAMano)
+        return calcolaEta(facce, nascite).mapIndexed { i, e -> e?.let { Esito(it.eta, it.min, it.max, it.fonte, sx[i]) } }
+    }
+
+    private fun calcolaEta(facce: List<Faccia>, nascite: Map<Long, Long>): List<Esito?> {
         val stimate = nascitaStimata(facce)
         return facce.map { f ->
             if (f.min != null && f.max != null) return@map Esito((f.min + f.max) / 2f, f.min, f.max, MANUALE)
