@@ -520,10 +520,14 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
                     Registro.inizio(ctx, k)
                     runCatching {
                         val bmp = carica(f.second)
-                        val attr = db.voltiDi(f.first).mapNotNull { v -> an.attributi(bmp, v.l, v.t, v.r, v.b)?.let { v.id to it } }
+                        val box = db.voltiDi(f.first)
+                        val attr = box.mapNotNull { v -> an.attributi(bmp, v.l, v.t, v.r, v.b, box.filter { it.id != v.id }.map { floatArrayOf(it.l, it.t, it.r, it.b) })?.let { v.id to it } }
                         db.completa(f.first, an.colori(bmp), attr)
                         bmp.recycle()
-                    }.onFailure { db.completa(f.first, null, emptyList()) }
+                    }.onFailure {
+                        // disco esterno scollegato: resta da fare per la prossima volta; foto del telefono illeggibile: chiusa così
+                        if (f.second.authority != "com.android.externalstorage.documents") db.completa(f.first, null, emptyList())
+                    }
                     Registro.fine(ctx)
                     if (i % 10 == 0 || i == daCompletare.size - 1) {
                         setProgress(workDataOf("fase" to "completamento", "fatte" to i + 1, "totale" to daCompletare.size))

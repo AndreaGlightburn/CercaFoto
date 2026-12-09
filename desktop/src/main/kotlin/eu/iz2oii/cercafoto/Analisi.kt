@@ -22,7 +22,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-class Attributi(val eta: Float, val maschio: Float, val capelli: String?, val abiti: String?)
+class Attributi(val eta: Float, val maschio: Float, val capelli: String?, val abiti: String?, val capo: String? = null)
 
 // ---------------------------------------------------------------- immagini
 
@@ -85,7 +85,8 @@ object Immagini {
         ImageMetadataReader.readMetadata(f).getFirstDirectoryOfType(ExifSubIFDDirectory::class.java)?.getDateOriginal(TimeZone.getDefault())?.time
     }.getOrNull()
 
-    class Meta(val fotocamera: String, val lat: Double?, val lon: Double?)
+    /** [data] = data di scatto dai metadati (EXIF DateTimeOriginal o creazione del video), null se assente */
+    class Meta(val fotocamera: String, val lat: Double?, val lon: Double?, val data: Long? = null)
 
     /** "Samsung SM-A566B", "Canon EOS 600D" (senza ripetere la marca) */
     fun nomeFotocamera(marca: String?, modello: String?): String {
@@ -101,7 +102,10 @@ object Immagini {
         val d0 = m.getFirstDirectoryOfType(ExifIFD0Directory::class.java)
         val cam = nomeFotocamera(d0?.getString(ExifIFD0Directory.TAG_MAKE), d0?.getString(ExifIFD0Directory.TAG_MODEL))
         val g = m.getFirstDirectoryOfType(GpsDirectory::class.java)?.geoLocation?.takeIf { !it.isZero }
-        Meta(cam, g?.latitude, g?.longitude)
+        val sub = m.getFirstDirectoryOfType(ExifSubIFDDirectory::class.java)
+        val data = (sub?.getDateOriginal(TimeZone.getDefault()) ?: sub?.getDateDigitized(TimeZone.getDefault()))?.time
+            ?.takeIf { it > 0L && it < System.currentTimeMillis() + 86_400_000L }
+        Meta(cam, g?.latitude, g?.longitude, data)
     }.getOrDefault(Meta("", null, null))
 
     /** Tutti i metadati, per gruppi (EXIF, GPS, XMP, IPTC, file…) */
@@ -270,10 +274,27 @@ object Modelli {
         return f
     }
 
+    private fun specchia(img: BufferedImage): BufferedImage {
+        val o = BufferedImage(img.width, img.height, BufferedImage.TYPE_INT_RGB)
+        val g = o.createGraphics(); g.drawImage(img, img.width, 0, -img.width, img.height, null); g.dispose()
+        return o
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun eta1(volto: BufferedImage) = (esegui(etaM, rgb01(volto, 200), longArrayOf(1, 200, 200, 3)) as Array<FloatArray>)[0][0] * 116f
+
+    /** Età media di più letture (ritaglio normale, specchiato, più largo): meno salti da una foto all'altra */
+    fun etaMedia(img: BufferedImage, l: Float, t: Float, r: Float, b: Float): Float? {
+        val c1 = Immagini.ritaglia(img, l, t, r, b, 0.1f) ?: return null
+        val letture = mutableListOf(eta1(c1), eta1(specchia(c1)))
+        Immagini.ritaglia(img, l, t, r, b, 0.22f)?.let { letture += eta1(it) }
+        letture.sort()
+        return if (letture.size == 3) (letture[0] + 2 * letture[1] + letture[2]) / 4f else letture.average().toFloat()
+    }
+
     /** (età in anni, probabilità maschio) */
     fun etaSesso(volto: BufferedImage): Pair<Float, Float> {
-        @Suppress("UNCHECKED_CAST")
-        val e = (esegui(etaM, rgb01(volto, 200), longArrayOf(1, 200, 200, 3)) as Array<FloatArray>)[0][0]
+        val e = eta1(volto) / 116f
         @Suppress("UNCHECKED_CAST")
         val g = (esegui(sessoM, rgb01(volto, 128), longArrayOf(1, 128, 128, 3)) as Array<FloatArray>)[0]
         val tot = g[0] + g[1]
@@ -343,15 +364,41 @@ object Colori {
         return if (n > 0 && top.value * 100 / n >= 35) top.key else null
     }
 
-    fun abiti(img: BufferedImage, l: Float, t: Float, r: Float, b: Float): String? {
-        val W = img.width; val H = img.height
+    /** pelle (regola RGB di Kovač): esclusa dal conteggio dei colori degli abiti */
+    fun pelle(p: Int): Boolean {
+        val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
+        val mx = maxOf(r, g, b); val mn = minOf(r, g, b)
+        return r > 95 && g > 40 && b > 20 && mx - mn > 15 && kotlin.math.abs(r - g) > 15 && r > g && r > b
+    }
+
+    /** Zona del busto sotto un volto (pixel), ristretta se tocca il busto o il viso di altre persone; null se non utilizzabile */
+    fun busto(W: Int, H: Int, l: Float, t: Float, r: Float, b: Float, altri: List<FloatArray>): IntArray? {
         val fw = (r - l) * W; val fh = (b - t) * H
-        val x0 = max(0, (l * W - fw * 0.3f).toInt()); val x1 = min(W, (r * W + fw * 0.3f).toInt())
-        val y0 = (b * H + fh * 0.3f).toInt(); val y1 = min(H, (b * H + fh * 1.6f).toInt())
-        if (y1 - y0 < fh * 0.5f) return null
-        val (m, n) = conta(img, x0, y0, x1, y1, ::colore)
+        var x0 = l * W - fw * 0.25f; var x1 = r * W + fw * 0.25f
+        val y0 = b * H + fh * 0.25f; val y1 = min(H.toFloat(), b * H + fh * 1.4f)
+        if (y1 - y0 < fh * 0.6f) return null          // busto fuori dalla foto
+        for (o in altri) {
+            val ox0 = o[0] * W; val ox1 = o[2] * W; val oy0 = o[1] * H; val ofw = ox1 - ox0
+            if (oy0 > y1 || o[3] * H + ofw * 1.4f < y0) continue
+            val bx0 = ox0 - ofw * 0.25f; val bx1 = ox1 + ofw * 0.25f
+            if (bx1 <= x0 || bx0 >= x1) continue
+            // c'è un'altra persona accanto o davanti: tengo solo la parte centrale sotto il mio viso
+            x0 = maxOf(x0, l * W + fw * 0.1f); x1 = minOf(x1, r * W - fw * 0.1f)
+            if (ox0 < x1 && ox1 > x0 && o[3] * H > y0 && oy0 < y1) return null   // un viso dentro il mio busto
+        }
+        val a = max(0, x0.toInt()); val c = min(W, x1.toInt())
+        if (c - a < fw * 0.5f) return null
+        return intArrayOf(a, y0.toInt(), c, y1.toInt())
+    }
+
+    fun abiti(img: BufferedImage, l: Float, t: Float, r: Float, b: Float, altri: List<FloatArray> = emptyList()): String? {
+        val z = busto(img.width, img.height, l, t, r, b, altri) ?: return null
+        var pelli = 0
+        val (m, n) = conta(img, z[0], z[1], z[2], z[3]) { p -> if (pelle(p)) { pelli++; null } else colore(p) }
+        val vestiti = n - pelli
+        if (n == 0 || vestiti * 100 / n < 40) return null      // soprattutto pelle (costume, primo piano) o sfondo
         val top = m.maxByOrNull { it.value } ?: return null
-        return if (n > 0 && top.value * 100 / n >= 30) top.key else null
+        return if (top.value * 100 / vestiti >= 35) top.key else null
     }
 }
 
@@ -363,24 +410,40 @@ object Analisi {
 
     fun analizza(f: File, lato: Int = 1280): Risultato? {
         val img = Immagini.leggi(f, lato) ?: return null
-        val volti = Modelli.rileva(img).mapNotNull { b -> volto(img, b[0], b[1], b[2], b[3]) }
+        val ril = Modelli.rileva(img)
+        val volti = ril.mapNotNull { b -> volto(img, b[0], b[1], b[2], b[3], ril.filter { it !== b }) }
         val clip = if (Clip.disponibile) runCatching { Clip.immagine(img) }.getOrNull() else null
         val et = clip?.let { runCatching { Clip.etichette(it) }.getOrDefault(emptyMap()) } ?: emptyMap()
         return Risultato(volti, 0f, Colori.foto(img), Immagini.jpeg(Immagini.ridimensiona(img, 360)), clip, et)
     }
 
-    fun volto(img: BufferedImage, l: Float, t: Float, r: Float, b: Float): Db.VoltoNuovo? {
+    /** Età (media di più letture), sesso, capelli, colore e tipo degli abiti di un volto */
+    fun attributi(img: BufferedImage, l: Float, t: Float, r: Float, b: Float, altri: List<FloatArray>): Attributi? = runCatching {
+        val c = Immagini.ritaglia(img, l, t, r, b, 0.1f)!!
+        val (_, m) = Modelli.etaSesso(c)
+        val eta = Modelli.etaMedia(img, l, t, r, b)!!
+        var abiti = Colori.abiti(img, l, t, r, b, altri)
+        var capo: String? = null
+        if (Clip.disponibile) Colori.busto(img.width, img.height, l, t, r, b, altri)?.let { z ->
+            runCatching {
+                val fw = ((r - l) * img.width).toInt()
+                val x0 = max(0, z[0] - fw / 4); val x1 = min(img.width, z[2] + fw / 4)
+                val y0 = max(0, (t * img.height).toInt())
+                val v = Clip.immagine(img.getSubimage(x0, y0, x1 - x0, z[3] - y0))
+                Clip.abbigliamento(v, abiti)?.let { (col, cp) -> abiti = col; capo = cp }
+            }
+        }
+        Attributi(eta, m, Colori.capelli(img, l, t, r, b), abiti, capo)
+    }.getOrNull()
+
+    fun volto(img: BufferedImage, l: Float, t: Float, r: Float, b: Float, altri: List<FloatArray> = emptyList()): Db.VoltoNuovo? {
         val W = img.width; val H = img.height
         val x0 = (l * W).toInt(); val y0 = (t * H).toInt(); val x1 = (r * W).toInt(); val y1 = (b * H).toInt()
         val w = x1 - x0; val h = y1 - y0
         if (w <= 4 || h <= 4) return null
         val crop = img.getSubimage(x0, y0, w, h)
         val emb = if (w >= 40 && h >= 40) runCatching { Modelli.embedding(crop) }.getOrNull() else null
-        val attr = if (w >= 24 && h >= 24) runCatching {
-            val c = Immagini.ritaglia(img, l, t, r, b, 0.1f)!!
-            val (eta, m) = Modelli.etaSesso(c)
-            Attributi(eta, m, Colori.capelli(img, l, t, r, b), Colori.abiti(img, l, t, r, b))
-        }.getOrNull() else null
+        val attr = if (w >= 24 && h >= 24) attributi(img, l, t, r, b, altri) else null
         val ritaglio = Immagini.ritaglia(img, l, t, r, b, 0.2f)?.let { Immagini.jpeg(Immagini.ridimensiona(it, 160), 0.85f) }
         return Db.VoltoNuovo(l, t, r, b, emb, attr, ritaglio)
     }

@@ -42,6 +42,14 @@ object Ricerca {
     private val ABITI = setOf("vestito", "vestiti", "vestita", "vestite", "abito", "abiti", "maglia", "maglie", "maglietta",
         "magliette", "camicia", "camicie", "giacca", "giacche", "felpa", "felpe", "cappotto", "giubbotto", "maglione",
         "abbigliamento", "outfit", "tshirt", "top")
+    /** tipo di capo riconosciuto sul PC (VoltoAttr.capo) per le parole d'abbigliamento */
+    private val CAPI = mapOf(
+        "maglietta" to "maglietta", "magliette" to "maglietta", "tshirt" to "maglietta", "maglia" to "maglietta", "maglie" to "maglietta",
+        "camicia" to "camicia", "camicie" to "camicia", "maglione" to "maglione", "maglioni" to "maglione", "felpa" to "maglione", "felpe" to "maglione",
+        "giacca" to "giacca", "giacche" to "giacca", "giubbotto" to "giacca", "giubbotti" to "giacca", "cappotto" to "giacca", "cappotti" to "giacca",
+        "completo" to "completo", "cravatta" to "completo", "vestito" to "vestito", "vestiti" to "vestito", "divisa" to "divisa", "divise" to "divisa",
+        "uniforme" to "divisa", "costume" to "costume", "costumi" to "costume", "bikini" to "costume",
+    )
     private val CAPELLI = setOf("capelli", "capello", "chioma", "capigliatura")
     /** aggettivi che da soli indicano i capelli */
     private val CAPELLI_AGG = mapOf(
@@ -225,7 +233,9 @@ object Ricerca {
                 continue
             }
             attesa = null
-            criteri.add(criterio(t, persone))
+            val capo = CAPI[t]
+            val c0 = criterio(t, persone)
+            criteri.add(if (capo == null) c0 else { f -> c0(f) || f.attr.any { it.capo == capo } })
         }
         for (v in volti) criteri.add { f -> f.attr.any { v.ok(it) } }
 

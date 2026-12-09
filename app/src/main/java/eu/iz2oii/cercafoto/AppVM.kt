@@ -153,6 +153,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun rinomina(id: Long, nome: String) = op { db.rinomina(id, nome) }
+    fun impostaNascita(id: Long, nascita: String?) = op { db.impostaNascita(id, nascita) }
+    fun impostaEtaVolto(voltoId: Long, min: Float?, max: Float?) = op { db.impostaEtaVolto(voltoId, min, max) }
+    suspend fun etaVolto(voltoId: Long) = withContext(Dispatchers.IO) { runCatching { db.etaVolto(voltoId) }.getOrNull() }
 
     suspend fun voltiFoto(fotoId: Long): List<VoltoInfo> = withContext(Dispatchers.IO) { runCatching { db.voltiFoto(fotoId) }.getOrDefault(emptyList()) }
 

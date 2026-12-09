@@ -174,6 +174,49 @@ object Clip {
         return s.take(5).filter { it.second >= 0.245f && it.second >= best - 0.03f }.associate { it.first to (it.second * 100).roundToInt() }
     }
 
+    // ------------------------------------------------------------ abbigliamento (sul ritaglio viso + busto)
+
+    private val COLORI_ABITI = listOf("rosso", "arancione", "giallo", "verde", "azzurro", "blu", "viola", "rosa", "marrone", "nero", "bianco", "grigio")
+    private val CAPI = listOf(
+        "maglietta" to "a person wearing a t-shirt",
+        "camicia" to "a person wearing a button-up shirt",
+        "maglione" to "a person wearing a sweater or a hoodie",
+        "giacca" to "a person wearing a jacket or a coat",
+        "completo" to "a man wearing a suit and tie",
+        "vestito" to "a woman wearing a dress",
+        "divisa" to "a person wearing a uniform",
+        "costume" to "a person in a swimsuit",
+    )
+    private val vettoriColori by lazy { testo(COLORI_ABITI.map { "a person wearing ${inglese(it)} clothes" }) }
+    private val vettoriCapi by lazy { testo(CAPI.map { it.second }) }
+    private fun inglese(c: String) = mapOf("rosso" to "red", "arancione" to "orange", "giallo" to "yellow", "verde" to "green", "azzurro" to "light blue",
+        "blu" to "dark blue", "viola" to "purple", "rosa" to "pink", "marrone" to "brown", "nero" to "black", "bianco" to "white", "grigio" to "grey")[c] ?: c
+
+    private fun probabilita(e: FloatArray, v: List<FloatArray>): FloatArray {
+        val z = FloatArray(v.size) { dot(e, v[it]) * 100f }
+        val mx = z.max(); var t = 0f
+        for (i in z.indices) { z[i] = kotlin.math.exp(z[i] - mx); t += z[i] }
+        for (i in z.indices) z[i] /= t
+        return z
+    }
+
+    /**
+     * Colore e tipo degli abiti visti da CLIP. Il colore contato sui pixel ([pixel]) resta se CLIP lo considera plausibile,
+     * altrimenti vince CLIP solo se è sicuro; il capo si assegna solo se chiaramente prevalente.
+     */
+    fun abbigliamento(e: FloatArray, pixel: String?): Pair<String?, String?> {
+        val pc = probabilita(e, vettoriColori)
+        val iMax = pc.indices.maxBy { pc[it] }
+        val colore = when {
+            pixel != null && pc[COLORI_ABITI.indexOf(pixel).coerceAtLeast(0)] >= 0.12f -> pixel
+            pc[iMax] >= 0.5f -> COLORI_ABITI[iMax]
+            else -> null
+        }
+        val pk = probabilita(e, vettoriCapi)
+        val kMax = pk.indices.maxBy { pk[it] }
+        return colore to (if (pk[kMax] >= 0.5f) CAPI[kMax].first else null)
+    }
+
     private var ultimaQuery: Pair<String, FloatArray>? = null
 
     /** Punteggio di ogni foto per una descrizione; restituisce solo quelle pertinenti, dalla migliore */

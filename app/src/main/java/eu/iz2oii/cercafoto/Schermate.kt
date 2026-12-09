@@ -697,11 +697,13 @@ fun DialogoVolto(vm: AppVM, v: VoltoInfo, uri: Uri, persone: List<Persona>, chiu
                 }
             },
             text = {
-                if (v.manuale) Column {
+                if (v.manuale) Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SezioneEtaVolto(vm, v.id)
                     Text("Foto collegata a mano a questa persona.", style = MaterialTheme.typography.bodySmall)
                     if (attuale != null) TextButton({ apriPersona(attuale.id) }) { Text("Apri il gruppo") }
                     TextButton({ vm.rimuoviAssociazione(v.id); chiudi() }) { Text("Togli da questa persona", color = MaterialTheme.colorScheme.error) }
-                } else Column {
+                } else Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SezioneEtaVolto(vm, v.id)
                     if (!v.conVettore) Text("Volto troppo piccolo per il riconoscimento automatico, ma puoi assegnarlo a mano.",
                         style = MaterialTheme.typography.bodySmall)
                     if (attuale != null) TextButton({ apriPersona(attuale.id) }) { Text("Apri il gruppo") }
@@ -744,6 +746,54 @@ fun DialogoAggiungiPersona(vm: AppVM, lista: List<FotoIdx>, chiudi: () -> Unit, 
     }
 }
 
+/** Età del volto in questa foto: stima attuale e fascia inseribile a mano */
+@Composable
+fun SezioneEtaVolto(vm: AppVM, voltoId: Long) {
+    val foto by vm.foto.collectAsStateWithLifecycle()
+    val attr = remember(foto, voltoId) { foto.firstNotNullOfOrNull { f -> f.attr.firstOrNull { it.id == voltoId } } }
+    var manuale by remember(voltoId) { mutableStateOf<Pair<Float, Float>?>(null) }
+    var testo by remember(voltoId) { mutableStateOf("") }
+    LaunchedEffect(voltoId, foto) {
+        manuale = vm.etaVolto(voltoId)
+        testo = manuale?.let { (a, b) -> if (a == b) "${a.toInt()}" else "${a.toInt()}-${b.toInt()}" } ?: ""
+    }
+    val letta = Eta.leggiFascia(testo)
+    Column(Modifier.padding(bottom = 8.dp)) {
+        Text("Età in questa foto", fontWeight = FontWeight.Bold)
+        Text(attr?.let { Eta.fascia(it.etaMin, it.etaMax, it.fonte) } ?: "Non stimata", style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(testo, { testo = it }, Modifier.width(130.dp), singleLine = true, label = { Text("es. 30-40") },
+                isError = testo.isNotBlank() && letta == null,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone))
+            TextButton({ letta?.let { (a, b) -> vm.impostaEtaVolto(voltoId, a, b) } }, enabled = letta != null) { Text("Salva") }
+            if (manuale != null) TextButton({ vm.impostaEtaVolto(voltoId, null, null); testo = "" }) { Text("Togli") }
+        }
+        Text("Utile se la data della foto non è quella dello scatto. Con la data di nascita della persona (nella sua scheda) le età diventano esatte.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+fun DialogoNascita(attuale: String?, chiudi: () -> Unit, salva: (String?) -> Unit) {
+    var t by remember { mutableStateOf(attuale ?: "") }
+    val ok = t.isBlank() || Eta.nascitaMs(t) != null
+    AlertDialog(
+        onDismissRequest = chiudi,
+        title = { Text("Data di nascita") },
+        text = {
+            Column {
+                OutlinedTextField(t, { t = it }, singleLine = true, label = { Text("Anno o data (es. 1975 o 12/04/1975)") }, isError = !ok,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone))
+                Spacer(Modifier.height(6.dp))
+                Text("Le età in tutte le foto con data di scatto diventano esatte. Resta sul telefono, non viene inviata da nessuna parte.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton({ salva(t.trim().ifBlank { null }); chiudi() }, enabled = ok) { Text("Salva") } },
+        dismissButton = { Row { if (attuale != null) TextButton({ salva(null); chiudi() }) { Text("Togli") }; TextButton(chiudi) { Text("Annulla") } } },
+    )
+}
+
 fun descriviVolto(a: VoltoAttr, persone: List<Persona>): String {
     val nome = persone.firstOrNull { it.id == a.persona }?.nome
     val chi = when {
@@ -752,9 +802,9 @@ fun descriviVolto(a: VoltoAttr, persone: List<Persona>): String {
         a.eta >= 60 -> if (a.maschio > 0.6f) "uomo anziano" else if (a.maschio < 0.4f) "donna anziana" else "persona anziana"
         else -> if (a.maschio > 0.6f) "uomo" else if (a.maschio < 0.4f) "donna" else "persona"
     }
-    val parti = mutableListOf((nome?.let { "$it, " } ?: "") + "$chi, circa ${a.eta.toInt()} anni (stima)")
+    val parti = mutableListOf((nome?.let { "$it, " } ?: "") + "$chi, " + Eta.fascia(a.etaMin, a.etaMax, a.fonte))
     a.capelli?.let { parti += "capelli " + mapOf("nero" to "neri", "castano" to "castani", "biondo" to "biondi", "rosso" to "rossi", "grigio" to "grigi/bianchi")[it] }
-    a.abiti?.let { parti += "abiti $it" }
+    if (a.abiti != null || a.capo != null) parti += "abiti: " + listOfNotNull(a.capo, a.abiti).joinToString(" ")
     return parti.joinToString(", ")
 }
 
@@ -1069,8 +1119,11 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
             }
             IconButton({ dialogoNome = true }) { Icon(Icons.Default.Edit, "Rinomina") }
         }
-        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        var dialogoNascita by remember { mutableStateOf(false) }
+        if (dialogoNascita) DialogoNascita(p.nascita, { dialogoNascita = false }) { vm.impostaNascita(p.id, it) }
+        Row(Modifier.padding(horizontal = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ dialogoNome = true }) { Text(if (p.nome == null) "Dai un nome" else "Rinomina") }
+            OutlinedButton({ dialogoNascita = true }) { Text(p.nascita?.let { "Nato/a: $it" } ?: "Nascita…") }
             OutlinedButton({ dialogoUnisci = true }) { Text("Unisci a…") }
             OutlinedButton({ vm.nascondi(p.id, !p.nascosta) }) { Text(if (p.nascosta) "Mostra" else "Nascondi") }
         }
@@ -1379,10 +1432,10 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
                     av.attivo && av.fase == "completamento" && av.totale > 0 -> {
-                        Text("Aggiorno le foto già analizzate (colori, età, capelli, abiti): ${av.fatte} di ${av.totale}")
+                        Text("Ricalcolo età e abiti delle persone: ${av.fatte} di ${av.totale}")
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
-                    av.attivo && av.fase == "metadati" -> { Text("Leggo i metadati (fotocamera, posizione)… ${av.fatte} di ${av.totale}"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    av.attivo && av.fase == "metadati" -> { Text("Leggo i metadati (fotocamera, posizione, data di scatto)… ${av.fatte} di ${av.totale}"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.fase == "portatile" -> { Text("Salvo l'indice sul disco per il PC…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.fase == "video" && av.totale > 0 -> {
                         Text("Analisi video ${av.fatte + 1} di ${av.totale}")

@@ -51,17 +51,29 @@ class Analizzatore(ctx: Context, ocr: Boolean, minVolto: Float = 0.05f) : Closea
     private val etaSesso = EtaSesso(ctx)
 
     /** Attributi di un volto dato il riquadro normalizzato 0..1 */
-    fun attributi(bmp: Bitmap, l: Float, t: Float, r: Float, b: Float): Attributi? = runCatching {
+    /** Età media di più letture (ritaglio normale, specchiato, più largo), sesso, capelli e abiti dal busto */
+    fun attributi(bmp: Bitmap, l: Float, t: Float, r: Float, b: Float, altri: List<FloatArray> = emptyList()): Attributi? = runCatching {
         val W = bmp.width; val H = bmp.height
         val fw = (r - l) * W; val fh = (b - t) * H
         if (fw < 24 || fh < 24) return@runCatching null
-        val mx = fw * 0.1f; val my = fh * 0.1f
-        val x0 = max(0, (l * W - mx).toInt()); val y0 = max(0, (t * H - my).toInt())
-        val x1 = min(W, (r * W + mx).toInt()); val y1 = min(H, (b * H + my).toInt())
-        val crop = Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
-        val (eta, maschio) = etaSesso.stima(crop)
+        fun ritaglio(m: Float): Bitmap {
+            val mx = fw * m; val my = fh * m
+            val x0 = max(0, (l * W - mx).toInt()); val y0 = max(0, (t * H - my).toInt())
+            val x1 = min(W, (r * W + mx).toInt()); val y1 = min(H, (b * H + my).toInt())
+            return Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
+        }
+        val crop = ritaglio(0.1f)
+        val (e1, maschio) = etaSesso.stima(crop)
+        val spec = Bitmap.createBitmap(crop, 0, 0, crop.width, crop.height, android.graphics.Matrix().apply { preScale(-1f, 1f) }, false)
+        val e2 = etaSesso.soloEta(spec)
+        if (spec !== crop) spec.recycle()
         crop.recycle()
-        Attributi(eta, maschio, Colori.capelli(bmp, l, t, r, b), Colori.abiti(bmp, l, t, r, b))
+        val largo = ritaglio(0.22f)
+        val e3 = etaSesso.soloEta(largo)
+        largo.recycle()
+        val l3 = listOf(e1, e2, e3).sorted()
+        val eta = (l3[0] + 2 * l3[1] + l3[2]) / 4f
+        Attributi(eta, maschio, Colori.capelli(bmp, l, t, r, b), Colori.abiti(bmp, l, t, r, b, altri))
     }.getOrNull()
 
     fun colori(bmp: Bitmap) = Colori.foto(bmp)
@@ -93,7 +105,8 @@ class Analizzatore(ctx: Context, ocr: Boolean, minVolto: Float = 0.05f) : Closea
             } else null
             val nl = l / bmp.width.toFloat(); val nt = t / bmp.height.toFloat()
             val nr = r / bmp.width.toFloat(); val nb = b / bmp.height.toFloat()
-            Volto(nl, nt, nr, nb, emb, attributi(bmp, nl, nt, nr, nb))
+            val altri = fs.filter { it !== f }.map { o -> o.boundingBox.let { floatArrayOf(it.left / bmp.width.toFloat(), it.top / bmp.height.toFloat(), it.right / bmp.width.toFloat(), it.bottom / bmp.height.toFloat()) } }
+            Volto(nl, nt, nr, nb, emb, attributi(bmp, nl, nt, nr, nb, altri))
         }
         return volti to sorriso
     }
@@ -132,6 +145,13 @@ class EtaSesso(ctx: Context) : Closeable {
         sesso.run(inSesso, os)
         val tot = os[0][0] + os[0][1]
         return (oe[0][0] * 116f) to (if (tot > 0f) os[0][0] / tot else 0.5f)
+    }
+
+    fun soloEta(volto: Bitmap): Float {
+        riempi(volto, 200, inEta)
+        val oe = Array(1) { FloatArray(1) }
+        eta.run(inEta, oe)
+        return oe[0][0] * 116f
     }
 
     override fun close() { eta.close(); sesso.close() }

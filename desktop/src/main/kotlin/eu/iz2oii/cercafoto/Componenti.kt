@@ -333,6 +333,7 @@ fun DialogoVolto(v: VoltoInfo, persone: List<Persona>, chiudi: () -> Unit, apriP
             },
             text = {
                 Column {
+                    SezioneEtaVolto(v.id)
                     if (v.manuale) {
                         Text("Foto collegata a mano a questa persona.", style = MaterialTheme.typography.bodySmall)
                         if (attuale != null) TextButton({ apriPersona(attuale.id) }) { Text("Apri il gruppo") }
@@ -352,6 +353,52 @@ fun DialogoVolto(v: VoltoInfo, persone: List<Persona>, chiudi: () -> Unit, apriP
     }
 }
 
+/** Età del volto in questa foto: stima attuale e fascia inseribile a mano (per foto senza data affidabile o persone senza data di nascita) */
+@Composable
+fun SezioneEtaVolto(voltoId: Long) {
+    val foto by Stato.foto.collectAsState()
+    val attr = remember(foto, voltoId) { foto.firstNotNullOfOrNull { f -> f.attr.firstOrNull { it.id == voltoId } } }
+    var manuale by remember(voltoId) { mutableStateOf<Pair<Float, Float>?>(null) }
+    var testo by remember(voltoId) { mutableStateOf("") }
+    LaunchedEffect(voltoId, foto) {
+        manuale = withContext(Dispatchers.IO) { Db.etaVolto(voltoId) }
+        testo = manuale?.let { (a, b) -> if (a == b) "${a.toInt()}" else "${a.toInt()}-${b.toInt()}" } ?: ""
+    }
+    val letta = Eta.leggiFascia(testo)
+    Column(Modifier.padding(bottom = 8.dp)) {
+        Text("Età in questa foto", fontWeight = FontWeight.Bold)
+        Text(attr?.let { Eta.fascia(it.etaMin, it.etaMax, it.fonte) } ?: "Non stimata", style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(testo, { testo = it }, Modifier.width(160.dp), singleLine = true, label = { Text("Fascia (es. 30-40)") },
+                isError = testo.isNotBlank() && letta == null)
+            TextButton({ letta?.let { (a, b) -> Stato.impostaEtaVolto(voltoId, a, b) } }, enabled = letta != null) { Text("Salva") }
+            if (manuale != null) TextButton({ Stato.impostaEtaVolto(voltoId, null, null); testo = "" }) { Text("Togli") }
+        }
+        Text("Utile se la data della foto non è quella dello scatto. Con la data di nascita della persona (nella sua scheda) le età diventano esatte.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+fun DialogoNascita(attuale: String?, chiudi: () -> Unit, salva: (String?) -> Unit) {
+    var t by remember { mutableStateOf(attuale ?: "") }
+    val ok = t.isBlank() || Eta.nascitaMs(t) != null
+    AlertDialog(
+        onDismissRequest = chiudi,
+        title = { Text("Data di nascita") },
+        text = {
+            Column {
+                OutlinedTextField(t, { t = it }, singleLine = true, label = { Text("Anno o data (es. 1975 o 12/04/1975)") }, isError = !ok)
+                Spacer(Modifier.height(6.dp))
+                Text("Le età in tutte le foto con data di scatto diventano esatte. Resta sul PC, non viene inviata da nessuna parte.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton({ salva(t.trim().ifBlank { null }); chiudi() }, enabled = ok) { Text("Salva") } },
+        dismissButton = { Row { if (attuale != null) TextButton({ salva(null); chiudi() }) { Text("Togli") }; TextButton(chiudi) { Text("Annulla") } } },
+    )
+}
+
 fun descriviVolto(a: VoltoAttr, persone: List<Persona>): String {
     val nome = persone.firstOrNull { it.id == a.persona }?.nome
     val chi = when {
@@ -360,8 +407,8 @@ fun descriviVolto(a: VoltoAttr, persone: List<Persona>): String {
         a.eta >= 60 -> if (a.maschio > 0.6f) "uomo anziano" else if (a.maschio < 0.4f) "donna anziana" else "persona anziana"
         else -> if (a.maschio > 0.6f) "uomo" else if (a.maschio < 0.4f) "donna" else "persona"
     }
-    val parti = mutableListOf((nome?.let { "$it, " } ?: "") + "$chi, circa ${a.eta.toInt()} anni (stima)")
+    val parti = mutableListOf((nome?.let { "$it, " } ?: "") + "$chi, " + Eta.fascia(a.etaMin, a.etaMax, a.fonte))
     a.capelli?.let { parti += "capelli " + mapOf("nero" to "neri", "castano" to "castani", "biondo" to "biondi", "rosso" to "rossi", "grigio" to "grigi/bianchi")[it] }
-    a.abiti?.let { parti += "abiti $it" }
+    if (a.abiti != null || a.capo != null) parti += "abiti: " + listOfNotNull(a.capo, a.abiti).joinToString(" ")
     return parti.joinToString(", ")
 }

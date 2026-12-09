@@ -182,10 +182,34 @@ object Indicizzatore {
             for ((i, x) in senzaMeta.withIndex()) {
                 if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
                 val (id, percorso, vid) = x
-                val m = if (vid > 0) perVideo.getOrPut(vid) { Video.info(File(percorso)).let { v -> Immagini.Meta("", v?.lat, v?.lon) } }
+                val m = if (vid > 0) perVideo.getOrPut(vid) { Video.info(File(percorso)).let { v -> Immagini.Meta("", v?.lat, v?.lon, v?.creazione) } }
                     else Immagini.meta(File(percorso))
                 runCatching { Db.salvaMeta(id, m) }
                 if (i % 50 == 0) stato.value = Avanzamento(true, "metadati", i, senzaMeta.size)
+            }
+        }
+        // attributi dei volti col metodo nuovo (età media di più letture, abiti dal busto, tipo di capo): solo foto con volti
+        val senzaAttr = Db.senzaAttr()
+        if (senzaAttr.isNotEmpty() && kotlinx.coroutines.currentCoroutineContext().isActive) {
+            val n = AtomicInteger(0)
+            stato.value = Avanzamento(true, "attributi", 0, senzaAttr.size)
+            withContext(pool) {
+                senzaAttr.chunked(16).forEach { blocco ->
+                    if (!isActive) return@withContext
+                    blocco.map { (id, percorso) ->
+                        async {
+                            runCatching {
+                                val f = File(percorso)
+                                if (f.exists()) Immagini.leggi(f, 1280)?.let { img ->
+                                    val box = Db.riquadriVolti(id)
+                                    Db.aggiornaAttr(id, box.map { (vid, b) -> vid to Analisi.attributi(img, b[0], b[1], b[2], b[3], box.filter { it.first != vid }.map { it.second }) })
+                                }
+                            }.onFailure { Registro.scrivi("Attributi foto $percorso", it) }
+                            val k = n.incrementAndGet()
+                            if (k % 8 == 0 || k == senzaAttr.size) stato.value = Avanzamento(true, "attributi", k, senzaAttr.size)
+                        }
+                    }.awaitAll()
+                }
             }
         }
         // zone (dettagli): 9 impronte CLIP per foto, solo se richieste
@@ -257,7 +281,7 @@ object Indicizzatore {
                 val id = Db.salva("${f.absolutePath}#t=$ms", fv.cartella, f.name, f.parentFile?.name ?: "", inizio + ms, f.lastModified(), f.length(),
                     r.volti, r.sorriso, r.colori, r.clip ?: (if (Clip.disponibile) FloatArray(0) else null), r.etichette)
                 Db.segnaFotogramma(id, vid, ms)
-                Db.salvaMeta(id, Immagini.Meta("", info.lat, info.lon))
+                Db.salvaMeta(id, Immagini.Meta("", info.lat, info.lon, info.creazione?.let { it + ms }))
                 Percorsi.miniatura(id).writeBytes(r.miniatura)
                 runCatching { img.copyTo(Percorsi.fotogramma(id), overwrite = true) }
                 precedente = r; salvati++

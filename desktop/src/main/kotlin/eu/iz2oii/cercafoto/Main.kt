@@ -738,6 +738,7 @@ fun SchermataPersona(id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit, indietro:
     var sel by remember(id) { mutableStateOf(setOf<Long>()) }
     fun tutteSel() = Stato.espandi(sel, sue)
     var rinomina by remember { mutableStateOf(false) }
+    var nascita by remember { mutableStateOf(false) }
     var unisci by remember { mutableStateOf(false) }
     var sposta by remember { mutableStateOf(false) }
     var nuova by remember { mutableStateOf(false) }
@@ -756,6 +757,8 @@ fun SchermataPersona(id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit, indietro:
                 Text("${sue.size} foto", style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton({ rinomina = true }) { Text(if (p.nome == null) "Dai un nome" else "Rinomina") }
+            Spacer(Modifier.width(6.dp))
+            OutlinedButton({ nascita = true }) { Text(p.nascita?.let { "Nato/a: $it" } ?: "Data di nascita…") }
             Spacer(Modifier.width(6.dp))
             OutlinedButton({ unisci = true }) { Text("Unisci a…") }
             Spacer(Modifier.width(6.dp))
@@ -785,6 +788,7 @@ fun SchermataPersona(id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit, indietro:
             if (sel.isNotEmpty()) { val fid = sue[i].id; sel = if (fid in sel) sel - fid else sel + fid } else apriFoto(sue, i)
         }
     }
+    if (nascita) DialogoNascita(p.nascita, { nascita = false }) { Stato.impostaNascita(p.id, it) }
     if (rinomina) {
         var t by remember { mutableStateOf(p.nome ?: "") }
         val qn = Testo.normalizza(t)
@@ -900,7 +904,7 @@ fun SchermataIndice(finestra: java.awt.Window) {
                 when {
                     av.attivo && av.fase == "volti" -> { Text("Raggruppo i volti…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.totale > 0 -> {
-                        Text(when (av.fase) { "volti_hd" -> "Rianalisi volti in alta risoluzione: "; "clip" -> "Preparo la ricerca libera e gli oggetti: "; "video" -> "Analisi video: "; "zone" -> "Calcolo i dettagli (zone) delle foto: "; "metadati" -> "Leggo i metadati (fotocamera, posizione): "; else -> "Analisi foto: " } + "${av.fatte} di ${av.totale}" +
+                        Text(when (av.fase) { "volti_hd" -> "Rianalisi volti in alta risoluzione: "; "clip" -> "Preparo la ricerca libera e gli oggetti: "; "video" -> "Analisi video: "; "zone" -> "Calcolo i dettagli (zone) delle foto: "; "metadati" -> "Leggo i metadati (fotocamera, posizione, data di scatto): "; "attributi" -> "Ricalcolo età e abiti delle persone: "; else -> "Analisi foto: " } + "${av.fatte} di ${av.totale}" +
                             if (av.dettaglio.isNotEmpty()) " — ${av.dettaglio}" else "")
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }

@@ -14,9 +14,10 @@ import kotlin.math.min
 
 /** Foto indicizzata, in forma leggera per la ricerca in memoria. */
 /** Attributi stimati di un volto (età, sesso apparente, colore capelli e abiti) */
-data class VoltoAttr(val persona: Long, val eta: Float, val maschio: Float, val capelli: String?, val abiti: String?, val area: Float = 1f) {
-    /** Volto abbastanza grande (circa 70 px su 1280) perché età e sesso siano attendibili */
-    val affidabile: Boolean get() = area >= 0.003f
+data class VoltoAttr(val persona: Long, val eta: Float, val maschio: Float, val capelli: String?, val abiti: String?, val area: Float = 1f,
+                     val etaMin: Float = eta, val etaMax: Float = eta, val fonte: Int = Eta.MODELLO, val id: Long = 0, val capo: String? = null) {
+    /** Volto abbastanza grande (circa 70 px su 1280) perché età e sesso siano attendibili, oppure età corretta (nascita, fascia a mano, coerenza) */
+    val affidabile: Boolean get() = area >= 0.003f || fonte != Eta.MODELLO
 }
 
 data class FotoIdx(
@@ -66,6 +67,7 @@ data class Persona(
     val coverFoto: Long,
     val l: Float, val t: Float, val r: Float, val b: Float,
     val coverUri: Uri,
+    val nascita: String? = null,
 )
 
 /** Un volto di una foto, per il visore */
@@ -84,7 +86,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 8) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 9) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -95,7 +97,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             inst ?: Db(ctx.applicationContext).also { inst = it }
         }
         const val ESCLUSO = -2L
-        const val VERSIONE = 2
+        /** 3 = età media di più letture e abiti dal busto */
+        const val VERSIONE = 3
 
         fun uriDi(id: Long, s: String?): Uri = if (s.isNullOrEmpty()) uriFoto(id) else Uri.parse(s)
 
@@ -118,7 +121,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 8)
+        onUpgrade(db, 1, 9)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -156,6 +159,12 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             db.execSQL("CREATE TABLE IF NOT EXISTS video(id INTEGER PRIMARY KEY, uri TEXT, nome TEXT, album TEXT, data INTEGER, modificata INTEGER, durata INTEGER, cartella TEXT, volume TEXT, fotogrammi INTEGER DEFAULT 0)")
             db.execSQL("CREATE INDEX IF NOT EXISTS foto_video ON foto(video_id)")
         }
+        if (o < 9) {
+            // età coerenti: fascia a mano per volto, data di nascita della persona, data di scatto letta dai metadati
+            for (col in listOf("eta_min REAL", "eta_max REAL", "capo TEXT")) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN $col") }
+            runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN data_exif INTEGER DEFAULT 0") }
+            runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
+        }
         if (o < 4) {
             // scambio con l'app Windows: identificativo stabile delle persone e impronta dei file
             db.execSQL("ALTER TABLE persona ADD COLUMN uid TEXT")
@@ -166,6 +175,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
     /** Foto analizzate con una versione precedente: mancano colori e attributi dei volti */
     fun daCompletare(): List<Pair<Long, Uri>> {
         val out = ArrayList<Pair<Long, Uri>>()
+        // dalla versione 2 alla 3 cambiano solo gli attributi dei volti: le foto senza volti sono già a posto
+        writableDatabase.execSQL("UPDATE foto SET versione = $VERSIONE WHERE versione = 2 AND (volti = 0 OR video_id <> 0)")
         readableDatabase.rawQuery("SELECT id, uri FROM foto WHERE versione < $VERSIONE AND video_id = 0 ORDER BY data DESC", null).use { c ->
             while (c.moveToNext()) out += c.getLong(0) to uriDi(c.getLong(0), c.getString(1))
         }
@@ -205,7 +216,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
 
     fun voltiDi(fotoId: Long): List<Box> {
         val out = ArrayList<Box>()
-        readableDatabase.rawQuery("SELECT id, l, t, r, b FROM volto WHERE foto_id = ?", arrayOf(fotoId.toString())).use { c ->
+        readableDatabase.rawQuery("SELECT id, l, t, r, b FROM volto WHERE foto_id = ? AND manuale = 0", arrayOf(fotoId.toString())).use { c ->
             while (c.moveToNext()) out += Box(c.getLong(0), c.getFloat(1), c.getFloat(2), c.getFloat(3), c.getFloat(4))
         }
         return out
@@ -216,7 +227,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.beginTransaction()
         try {
             db.update("foto", ContentValues().apply {
-                put("colori", colori?.let { codificaColori(it) } ?: "")
+                colori?.let { put("colori", codificaColori(it)) }
                 put("versione", VERSIONE)
             }, "id=?", arrayOf(fotoId.toString()))
             for ((id, a) in attr) db.update("volto", a.valori(), "id=?", arrayOf(id.toString()))
@@ -254,7 +265,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         val luogo = if (m.lat != null && m.lon != null) Luoghi.vicino(m.lat, m.lon) else 0
         writableDatabase.update("foto", ContentValues().apply {
             put("fotocamera", m.fotocamera); if (m.lat != null) put("lat", m.lat) else putNull("lat"); if (m.lon != null) put("lon", m.lon) else putNull("lon")
-            put("luogo", luogo); put("metaver", 1)
+            put("luogo", luogo); put("data_exif", m.data ?: 0L); put("metaver", 2)
         }, "id=?", arrayOf(id.toString()))
     }
 
@@ -262,7 +273,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
 
     fun senzaMeta(): List<SenzaMeta> {
         val l = ArrayList<SenzaMeta>()
-        readableDatabase.rawQuery("SELECT f.id, f.uri, f.cartella, v.uri FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 WHERE f.metaver = 0", null).use { c ->
+        readableDatabase.rawQuery("SELECT f.id, f.uri, f.cartella, v.uri FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 WHERE f.metaver < 2", null).use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 l += SenzaMeta(id, c.getString(1)?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) } ?: uriFoto(id), c.getString(2), c.getString(3)?.let { Uri.parse(it) })
@@ -331,7 +342,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             }
             val cv = ContentValues().apply {
                 put("manuali", manuali); put("rimosse", rimosse)
-                put("id", m.id); put("data", r?.dataExif ?: m.data); put("modificata", m.modificata)
+                put("id", m.id); put("data", r?.dataExif ?: m.data); put("modificata", m.modificata); put("data_exif", r?.dataExif ?: 0L)
                 put("uri", m.uri?.toString()); put("cartella", m.cartella); put("volume", m.volume)
                 put("nome", m.nome); put("album", m.album)
                 put("etichette", r?.etichette?.joinToString(";") { "${it.first}:${it.second}" } ?: "")
@@ -358,14 +369,30 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         val db = readableDatabase
         val pers = HashMap<Long, MutableSet<Long>>()
         val attr = HashMap<Long, MutableList<VoltoAttr>>()
-        db.rawQuery("SELECT foto_id, persona_id, eta, maschio, capelli, abiti, area FROM volto", null).use { c ->
+        // età rese coerenti: fascia a mano, data di nascita della persona, data di scatto, mediana delle altre foto
+        class Riga(val foto: Long, val id: Long, val persona: Long, val maschio: Float, val capelli: String?, val abiti: String?, val capo: String?, val area: Float)
+        val righe = ArrayList<Riga>(); val facce = ArrayList<Eta.Faccia>()
+        db.rawQuery("SELECT v.foto_id, v.persona_id, v.eta, v.maschio, v.capelli, v.abiti, v.area, v.id, v.eta_min, v.eta_max, v.capo, f.data, IFNULL(f.data_exif, 0) " +
+            "FROM volto v JOIN foto f ON f.id = v.foto_id", null).use { c ->
             while (c.moveToNext()) {
                 val f = c.getLong(0); val p = c.getLong(1)
                 if (p > 0) pers.getOrPut(f) { mutableSetOf() }.add(p)
-                if (!c.isNull(2)) attr.getOrPut(f) { mutableListOf() }.add(
-                    VoltoAttr(p, c.getFloat(2), c.getFloat(3), c.getString(4), c.getString(5), c.getFloat(6))
-                )
+                val eta = if (c.isNull(2)) null else c.getFloat(2)
+                val mn = if (c.isNull(8)) null else c.getFloat(8); val mx = if (c.isNull(9)) null else c.getFloat(9)
+                if (eta != null || (mn != null && mx != null)) {
+                    righe += Riga(f, c.getLong(7), p, if (c.isNull(3)) 0.5f else c.getFloat(3), c.getString(4), c.getString(5), c.getString(10), c.getFloat(6))
+                    facce += Eta.Faccia(p, eta, c.getFloat(6), c.getLong(11), c.getLong(12), mn, mx)
+                }
             }
+        }
+        val nascite = HashMap<Long, Long>()
+        db.rawQuery("SELECT id, nascita FROM persona WHERE nascita IS NOT NULL AND nascita <> ''", null).use { c ->
+            while (c.moveToNext()) Eta.nascitaMs(c.getString(1))?.let { nascite[c.getLong(0)] = it }
+        }
+        val esiti = Eta.calcola(facce, nascite)
+        for ((i, x) in righe.withIndex()) {
+            val e = esiti[i] ?: continue
+            attr.getOrPut(x.foto) { mutableListOf() }.add(VoltoAttr(x.persona, e.eta, x.maschio, x.capelli, x.abiti, x.area, e.min, e.max, e.fonte, x.id, x.capo))
         }
         val out = ArrayList<FotoIdx>()
         // stringhe ripetute (cartelle, album, etichette, fotocamere) tenute in memoria una volta sola
@@ -406,13 +433,13 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
     fun caricaPersone(): List<Persona> {
         val out = ArrayList<Persona>()
         readableDatabase.rawQuery(
-            "SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, v.l, v.t, v.r, v.b, f.uri FROM persona p LEFT JOIN volto v ON v.id = p.copertina LEFT JOIN foto f ON f.id = v.foto_id ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC",
+            "SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, v.l, v.t, v.r, v.b, f.uri, p.nascita FROM persona p LEFT JOIN volto v ON v.id = p.copertina LEFT JOIN foto f ON f.id = v.foto_id ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC",
             null
         ).use { c ->
             while (c.moveToNext()) out += Persona(
                 c.getLong(0), c.getString(1)?.takeIf { it.isNotBlank() }, c.getInt(2), c.getInt(3) == 1,
                 c.getLong(4), c.getLong(5), c.getFloat(6), c.getFloat(7), c.getFloat(8), c.getFloat(9),
-                uriDi(c.getLong(5), c.getString(10))
+                uriDi(c.getLong(5), c.getString(10)), c.getString(11)?.takeIf { it.isNotBlank() }
             )
         }
         return out
@@ -482,6 +509,24 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
+
+    // ------------------------------------------------------------ età
+
+    fun impostaNascita(personaId: Long, nascita: String?) {
+        writableDatabase.update("persona", ContentValues().apply { val n = nascita?.trim()?.ifBlank { null }; if (n == null) putNull("nascita") else put("nascita", n) },
+            "id=?", arrayOf(personaId.toString()))
+    }
+
+    fun impostaEtaVolto(voltoId: Long, min: Float?, max: Float?) {
+        writableDatabase.update("volto", ContentValues().apply {
+            if (min == null || max == null) { putNull("eta_min"); putNull("eta_max") } else { put("eta_min", min); put("eta_max", max) }
+        }, "id=?", arrayOf(voltoId.toString()))
+    }
+
+    fun etaVolto(voltoId: Long): Pair<Float, Float>? =
+        readableDatabase.rawQuery("SELECT eta_min, eta_max FROM volto WHERE id = ? AND eta_min IS NOT NULL AND eta_max IS NOT NULL", arrayOf(voltoId.toString())).use { c ->
+            if (c.moveToFirst()) c.getFloat(0) to c.getFloat(1) else null
+        }
 
     fun voltiFoto(fotoId: Long): List<VoltoInfo> {
         val out = ArrayList<VoltoInfo>()

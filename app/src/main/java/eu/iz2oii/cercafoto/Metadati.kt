@@ -10,7 +10,8 @@ import java.util.Locale
 
 /** Metadati su Android: lettura completa, fotocamera/posizione per l'indice, modifica dei principali (JPEG, PNG, WebP) */
 object Metadati {
-    class Meta(val fotocamera: String, val lat: Double?, val lon: Double?)
+    /** [data] = data di scatto dai metadati (EXIF DateTimeOriginal/Digitized o data del video), null se assente */
+    class Meta(val fotocamera: String, val lat: Double?, val lon: Double?, val data: Long? = null)
 
     data class Modificabili(
         val data: String = "", val lat: String = "", val lon: String = "",
@@ -37,7 +38,9 @@ object Metadati {
 
     fun meta(ctx: Context, uri: Uri, cartella: String?): Meta = exif(ctx, uri, cartella) { e ->
         val ll = e.latLong?.takeIf { !(it[0] == 0.0 && it[1] == 0.0) }
-        Meta(nomeFotocamera(e.getAttribute(ExifInterface.TAG_MAKE), e.getAttribute(ExifInterface.TAG_MODEL)), ll?.get(0), ll?.get(1))
+        val data = (e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) ?: e.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED))
+            ?.let { runCatching { fmtExif.parse(it)?.time }.getOrNull() }?.takeIf { it > 0L && it < System.currentTimeMillis() + 86_400_000L }
+        Meta(nomeFotocamera(e.getAttribute(ExifInterface.TAG_MAKE), e.getAttribute(ExifInterface.TAG_MODEL)), ll?.get(0), ll?.get(1), data)
     } ?: Meta("", null, null)
 
     /** posizione registrata nel video ("+45.3982+008.9168/") */
@@ -47,7 +50,11 @@ object Metadati {
             mmr.setDataSource(ctx, uri)
             val loc = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_LOCATION)
             val m = loc?.let { Regex("""([+-]\d{1,2}\.\d+)([+-]\d{1,3}\.\d+)""").find(it) }
-            Meta("", m?.groupValues?.get(1)?.toDouble(), m?.groupValues?.get(2)?.toDouble())
+            // data del video: "20231105T143012.000Z"
+            val d = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DATE)?.let { t ->
+                runCatching { SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.parse(t.take(15))?.time }.getOrNull()
+            }?.takeIf { it > 315_532_800_000L && it < System.currentTimeMillis() + 86_400_000L }   // dopo il 1980 (molti video hanno 1904)
+            Meta("", m?.groupValues?.get(1)?.toDouble(), m?.groupValues?.get(2)?.toDouble(), d)
         } finally { runCatching { mmr.release() } }
     }.getOrDefault(Meta("", null, null))
 

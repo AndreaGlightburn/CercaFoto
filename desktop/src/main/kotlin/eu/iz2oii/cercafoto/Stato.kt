@@ -186,6 +186,8 @@ object Stato {
 
     // ------------------------------------------------------------ persone
     fun rinomina(id: Long, nome: String) = op { Db.rinomina(id, nome) }
+    fun impostaNascita(id: Long, nascita: String?) = op { Db.impostaNascita(id, nascita) }
+    fun impostaEtaVolto(voltoId: Long, min: Float?, max: Float?) = op { Db.impostaEtaVolto(voltoId, min, max) }
     fun nascondi(id: Long, s: Boolean) = op { Db.nascondi(id, s) }
     fun unisci(dest: Long, src: Long) = op { Db.unisci(dest, src) }
     fun escludiFoto(lista: List<Long>, persona: Long) = op { lista.forEach { Db.escludi(it, persona) }; messaggio.value = "Tolte ${foto(lista.size)} dal gruppo" }
