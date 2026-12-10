@@ -229,7 +229,9 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CANALE) == null)
             nm.createNotificationChannel(NotificationChannel(CANALE, "Indicizzazione foto", NotificationManager.IMPORTANCE_LOW))
-        return ForegroundInfo(NOTIFICA, notifica(testo, fatte, tot), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        // "specialUse" (Android 14+) non ha il limite di 6 ore al giorno che Android 15 impone a "dataSync": l'analisi di un disco grande dura di più
+        val tipo = if (android.os.Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        return ForegroundInfo(NOTIFICA, notifica(testo, fatte, tot), tipo)
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = foreground("Preparazione…", 0, 0)
@@ -425,14 +427,28 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result = withContext(Dispatchers.Default) {
         Registro.installa(ctx)
         Registro.controllaAvvio(ctx)
-        try { lavora() } catch (t: Throwable) {
-            Registro.scrivi(ctx, "Indicizzazione interrotta", t)
+        try { lavora().also { if (isStopped) registraStop() } } catch (t: Throwable) {
+            if (isStopped) registraStop() else Registro.scrivi(ctx, "Indicizzazione interrotta", t)
             Result.success()   // niente ripetizioni automatiche a raffica: si riprende al prossimo avvio
         }
     }
 
+    /** Perché Android ha fermato l'analisi (visibile nel Registro errori) */
+    private fun registraStop() {
+        val motivo = if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { stopReason }.getOrDefault(-256) else -256
+        val testo = when (motivo) {
+            1 -> "annullata (nuovo avvio o «Ferma»)"; 2 -> "sostituita da un nuovo avvio"; 3 -> "tempo massimo superato"
+            4 -> "il sistema ha chiesto di fermarla"; 5, 6, 7, 8, 9 -> "vincoli non più soddisfatti (batteria/carica/memoria)"
+            10 -> "modalità risparmio energetico"; 11 -> "spazio insufficiente"; 12 -> "app sospesa dal sistema (ottimizzazione batteria)"
+            13 -> "app in secondo piano limitata"; 14 -> "quota di lavoro in background esaurita"; 15 -> "permessi cambiati"
+            16 -> "il sistema ha chiuso l'app (memoria)"; else -> "motivo $motivo"
+        }
+        Registro.scrivi(ctx, "Analisi fermata da Android: $testo. Riprende da dove era arrivata.")
+    }
+
     private suspend fun lavora(): Result = withContext(Dispatchers.Default) {
         runCatching { setForeground(foreground("Lettura galleria…", 0, 0)) }
+            .onFailure { Registro.scrivi(ctx, "Servizio in primo piano non avviato: Android potrebbe fermare l'analisi in background", it) }
         val db = Db.get(ctx)
         val nm = ctx.getSystemService(NotificationManager::class.java)
 
@@ -540,6 +556,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         // 2) Analisi completa delle foto nuove o modificate
         val daFare = galleria.filter { gia[it.id] != it.modificata }.sortedByDescending { it.data }
         val tot = daFare.size
+        val giaFatte = galleria.size - tot
         if (tot > 0 && !isStopped) {
             cambiato = true
             Analizzatore(ctx, Impostazioni.ocr(ctx)).use { an ->
@@ -554,7 +571,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
                         Registro.fine(ctx)
                         usate++
                         if (i % 20 == 0 || i == tot - 1) {
-                            setProgress(workDataOf("fase" to "analisi", "fatte" to i + 1, "totale" to tot))
+                            setProgress(workDataOf("fase" to "analisi", "fatte" to i + 1, "totale" to tot, "prima" to giaFatte))
                             runCatching { nm.notify(NOTIFICA, notifica("Foto ${i + 1} di $tot (dall'indice del disco)", i + 1, tot)) }
                         }
                         continue
@@ -567,7 +584,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
                     db.salva(m, r)
                     Registro.fine(ctx)
                     if (i % 5 == 0 || i == tot - 1) {
-                        setProgress(workDataOf("fase" to "analisi", "fatte" to i + 1, "totale" to tot))
+                        setProgress(workDataOf("fase" to "analisi", "fatte" to i + 1, "totale" to tot, "prima" to giaFatte))
                         runCatching { nm.notify(NOTIFICA, notifica("Foto ${i + 1} di $tot", i + 1, tot)) }
                     }
                 }

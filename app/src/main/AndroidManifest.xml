@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- PRIVACY: nessun accesso a Internet. Rimuove il permesso anche se una libreria lo chiede. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
@@ -42,7 +44,10 @@
 
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
-            android:foregroundServiceType="dataSync"
-            tools:node="merge" />
+            android:foregroundServiceType="dataSync|specialUse"
+            tools:node="merge">
+            <!-- analisi locale di foto/video senza limite di 6 ore (Android 15 limita dataSync); app non distribuita sul Play Store -->
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Analisi locale della galleria foto (indicizzazione lunga)" />
+        </service>
     </application>
 </manifest>

@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class Avanzamento(val attivo: Boolean, val fase: String, val fatte: Int, val totale: Int)
+data class Avanzamento(val attivo: Boolean, val fase: String, val fatte: Int, val totale: Int, val prima: Int = 0)
 
 enum class TipoOp { COPIA, SPOSTA, CESTINO, ELIMINA }
 
@@ -99,7 +99,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 val fatte = w?.progress?.getInt("fatte", 0) ?: 0
                 val tot = w?.progress?.getInt("totale", 0) ?: 0
                 val prima = avanzamento.value
-                avanzamento.value = Avanzamento(attivo, fase, fatte, tot)
+                avanzamento.value = Avanzamento(attivo, fase, fatte, tot, w?.progress?.getInt("prima", 0) ?: 0)
                 // aggiorna i risultati man mano e alla fine
                 if (fase != prima.fase) ultimoRicarico = 0
                 if ((prima.attivo && !attivo) || fatte - ultimoRicarico >= 100 || (fase != prima.fase && prima.fase.isNotEmpty())) {

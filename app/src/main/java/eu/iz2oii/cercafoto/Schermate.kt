@@ -1456,7 +1456,7 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
                     av.attivo && av.totale > 0 -> {
-                        Text("Analisi foto ${av.fatte} di ${av.totale}")
+                        Text("Analisi foto ${av.fatte} di ${av.totale}" + (if (av.prima > 0) " (altre ${av.prima} già fatte e salvate)" else ""))
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
                     av.attivo -> { Text("Lettura della galleria…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -1473,6 +1473,8 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
         }
 
         CardVideo(vm)
+
+        CardBatteria()
 
         CardErrori(av.attivo)
 
@@ -1606,6 +1608,35 @@ private fun CardErrori(attivo: Boolean) {
                     android.widget.Toast.makeText(ctx, "Copiato", android.widget.Toast.LENGTH_SHORT).show()
                 }) { Text("Copia") }
                 TextButton({ Registro.cancella(ctx); testo = ""; saltati = 0 }) { Text("Cancella") }
+            }
+        }
+    }
+}
+
+
+/** Se Android ottimizza la batteria per l'app, può sospenderla appena si passa a un'altra: invito a toglierla (resta tutto in locale) */
+@Composable
+private fun CardBatteria() {
+    val ctx = LocalContext.current
+    fun libera() = ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+    var ok by remember { mutableStateOf(libera()) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { ok = libera() }
+    if (ok) return
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Analisi in secondo piano", fontWeight = FontWeight.Bold)
+            Text("Android ottimizza la batteria per Cerca Foto: quando apri altre app può sospenderla e l'analisi riparte. " +
+                "Consenti l'uso senza restrizioni (consuma batteria solo mentre analizza).", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({
+                    runCatching {
+                        ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            android.net.Uri.parse("package:" + ctx.packageName)))
+                    }.onFailure { runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+                }) { Text("Consenti") }
+                TextButton({
+                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))) }
+                }) { Text("Impostazioni app") }
             }
         }
     }
