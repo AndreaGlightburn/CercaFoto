@@ -341,6 +341,7 @@ fun DialogoVolto(v: VoltoInfo, persone: List<Persona>, chiudi: () -> Unit, apriP
                     } else {
                         if (!v.conVettore) Text("Volto troppo piccolo per il riconoscimento automatico, ma puoi assegnarlo a mano.", style = MaterialTheme.typography.bodySmall)
                         if (attuale != null) TextButton({ apriPersona(attuale.id) }) { Text("Apri il gruppo") }
+                        if (attuale != null && attuale.coverVolto != v.id) TextButton({ Stato.impostaCopertina(attuale.id, v.id); chiudi() }) { Text("Usa questo volto come foto della persona") }
                         TextButton({ scegli = true }) { Text(if (attuale != null) "Sposta in un'altra persona…" else "Assegna a una persona…") }
                         TextButton({ nuovo = true }) { Text("Crea una nuova persona") }
                         if (attuale != null) TextButton({ Stato.assegnaVolto(v.id, Db.ESCLUSO, null); chiudi() }) { Text("Togli dal gruppo", color = MaterialTheme.colorScheme.error) }

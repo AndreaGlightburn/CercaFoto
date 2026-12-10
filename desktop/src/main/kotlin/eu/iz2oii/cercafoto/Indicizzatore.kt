@@ -24,6 +24,10 @@ object Impostazioni {
     var cartelle: List<String>
         get() = p.getProperty("cartelle", "").split('|').filter { it.isNotBlank() }
         set(v) { p.setProperty("cartelle", v.joinToString("|")); salva() }
+    /** ordine dell'elenco Persone */
+    var ordinePersone: String
+        get() = p.getProperty("ordine_persone", "predefinito")
+        set(v) { p.setProperty("ordine_persone", v); salva() }
     var lato: Int
         get() = p.getProperty("lato", "150").toIntOrNull() ?: 150
         set(v) { p.setProperty("lato", v.toString()); salva() }

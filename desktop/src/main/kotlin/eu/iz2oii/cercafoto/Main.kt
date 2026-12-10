@@ -616,38 +616,84 @@ fun profiliPersone(foto: List<FotoIdx>): Map<Long, VoltoAttr> {
     }
 }
 
+/** Stato dell'elenco Persone che resta quando si apre una persona e si torna indietro (posizione, ricerca, filtri) */
+object VistaPersone {
+    val griglia = androidx.compose.foundation.lazy.grid.LazyGridState()
+    var cerca by mutableStateOf("")
+    var conNome by mutableStateOf<Boolean?>(null)
+    var tutte by mutableStateOf(false)
+    var filtri by mutableStateOf(Filtri())
+    var ordine by mutableStateOf(Impostazioni.ordinePersone)
+}
+
+val ORDINI_PERSONE = listOf(
+    "predefinito" to "Con nome prima", "foto" to "Più foto", "pochefoto" to "Meno foto", "nome" to "Nome A–Z", "nomez" to "Nome Z–A",
+    "recenti" to "Foto più recente", "vecchie" to "Foto più vecchia", "giovani" to "Più giovani", "anziani" to "Più anziani",
+)
+
+fun ordinaPersone(l: List<Persona>, ordine: String, foto: List<FotoIdx>, profili: Map<Long, VoltoAttr>): List<Persona> {
+    fun nome(p: Persona) = p.nome?.let { Testo.normalizza(it) }
+    return when (ordine) {
+        "foto" -> l.sortedByDescending { it.foto }
+        "pochefoto" -> l.sortedBy { it.foto }
+        "nome" -> l.sortedWith(compareBy<Persona> { it.nome == null }.thenBy { nome(it) }.thenByDescending { it.foto })
+        "nomez" -> l.sortedWith(compareBy<Persona> { it.nome == null }.thenByDescending { nome(it) }.thenByDescending { it.foto })
+        "recenti", "vecchie" -> {
+            val ultima = HashMap<Long, Long>(); val prima = HashMap<Long, Long>()
+            for (f in foto) if (f.data > 0) for (p in f.persone) {
+                if (f.data > (ultima[p] ?: Long.MIN_VALUE)) ultima[p] = f.data
+                if (f.data < (prima[p] ?: Long.MAX_VALUE)) prima[p] = f.data
+            }
+            if (ordine == "recenti") l.sortedByDescending { ultima[it.id] ?: 0L } else l.sortedBy { prima[it.id] ?: Long.MAX_VALUE }
+        }
+        "giovani" -> l.sortedBy { profili[it.id]?.eta ?: 999f }
+        "anziani" -> l.sortedByDescending { profili[it.id]?.eta ?: -1f }
+        else -> l   // già con nome prima, poi più foto
+    }
+}
+
 @Composable
 fun SchermataPersone(apri: (Long) -> Unit) {
     val persone by Stato.persone.collectAsState()
     val foto by Stato.foto.collectAsState()
     val av by Stato.avanzamento.collectAsState()
-    var cerca by remember { mutableStateOf("") }
-    var conNome by remember { mutableStateOf<Boolean?>(null) }
-    var tutte by remember { mutableStateOf(false) }
-    var filtri by remember { mutableStateOf(Filtri()) }
+    val v = VistaPersone
+    val cerca = v.cerca; val conNome = v.conNome; val tutte = v.tutte; val filtri = v.filtri
     var pannello by remember { mutableStateOf(false) }
     var riorganizza by remember { mutableStateOf(false) }
+    var menuOrdine by remember { mutableStateOf(false) }
     val profili = remember(foto) { profiliPersone(foto) }
     val q = Testo.normalizza(cerca)
-    val visibili = persone.filter { tutte || (!it.nascosta && (it.nome != null || it.foto >= 2)) }
-        .filter { q.isEmpty() || it.nome?.let { n -> Testo.normalizza(n).contains(q) } == true }
-        .filter { conNome == null || (it.nome != null) == conNome }
-        .filter { p -> filtri.attivi == 0 || profili[p.id]?.let { filtri.okVolto(it) } == true }
+    val visibili = remember(persone, foto, cerca, conNome, tutte, filtri, v.ordine, profili) {
+        ordinaPersone(persone.filter { tutte || (!it.nascosta && (it.nome != null || it.foto >= 2)) }
+            .filter { q.isEmpty() || it.nome?.let { n -> Testo.normalizza(n).contains(q) } == true }
+            .filter { conNome == null || (it.nome != null) == conNome }
+            .filter { p -> filtri.attivi == 0 || profili[p.id]?.let { filtri.okVolto(it) } == true }, v.ordine, foto, profili)
+    }
     Column(Modifier.fillMaxSize().padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Persone", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             OutlinedButton({ riorganizza = true }) { Text("Sensibilità volti e riorganizza…") }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-            OutlinedTextField(cerca, { cerca = it }, Modifier.width(320.dp), singleLine = true, placeholder = { Text("Cerca un nome") }, leadingIcon = { Icon(Icons.Default.Search, null) })
-            FilterChip(conNome == false, { conNome = if (conNome == false) null else false }, label = { Text("Senza nome") })
-            FilterChip(conNome == true, { conNome = if (conNome == true) null else true }, label = { Text("Con nome") })
+            OutlinedTextField(cerca, { v.cerca = it }, Modifier.width(320.dp), singleLine = true, placeholder = { Text("Cerca un nome") }, leadingIcon = { Icon(Icons.Default.Search, null) })
+            FilterChip(conNome == false, { v.conNome = if (conNome == false) null else false }, label = { Text("Senza nome") })
+            FilterChip(conNome == true, { v.conNome = if (conNome == true) null else true }, label = { Text("Con nome") })
             FilterChip(filtri.attivi > 0, { pannello = true }, label = { Text(if (filtri.attivi > 0) descriviFiltri(filtri).joinToString(", ") { it.first } else "Sesso, età, capelli…") })
-            if (filtri.attivi > 0) IconButton({ filtri = Filtri() }) { Icon(Icons.Default.Close, "Togli filtri") }
-            FilterChip(tutte, { tutte = !tutte }, label = { Text("Anche volti singoli e nascosti") })
+            if (filtri.attivi > 0) IconButton({ v.filtri = Filtri() }) { Icon(Icons.Default.Close, "Togli filtri") }
+            FilterChip(tutte, { v.tutte = !tutte }, label = { Text("Anche volti singoli e nascosti") })
+            Box {
+                OutlinedButton({ menuOrdine = true }) { Text("Ordina: " + (ORDINI_PERSONE.firstOrNull { it.first == v.ordine }?.second ?: "")) }
+                DropdownMenu(menuOrdine, { menuOrdine = false }) {
+                    for ((k, n) in ORDINI_PERSONE) DropdownMenuItem({ Text(n) }, {
+                        v.ordine = k; Impostazioni.ordinePersone = k; menuOrdine = false
+                        kotlinx.coroutines.MainScope().launch { v.griglia.scrollToItem(0) }
+                    })
+                }
+            }
         }
         Text("${visibili.size} gruppi" + if (av.attivo && av.fase == "volti") " · sto raggruppando i volti…" else "", style = MaterialTheme.typography.labelLarge)
-        val statoGriglia = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        val statoGriglia = v.griglia
         Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(GridCells.Adaptive(130.dp), Modifier.fillMaxSize().padding(end = 12.dp), state = statoGriglia, contentPadding = PaddingValues(8.dp)) {
             items(visibili, key = { it.id }) { p ->
@@ -661,7 +707,7 @@ fun SchermataPersone(apri: (Long) -> Unit) {
         androidx.compose.foundation.VerticalScrollbar(androidx.compose.foundation.rememberScrollbarAdapter(statoGriglia), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
     }
-    if (pannello) PannelloFiltri(filtri, conCartelle = false, applica = { filtri = it }) { pannello = false }
+    if (pannello) PannelloFiltri(filtri, conCartelle = false, applica = { v.filtri = it }) { pannello = false }
     if (riorganizza) DialogoRiorganizza { riorganizza = false }
 }
 
@@ -784,6 +830,7 @@ fun SchermataPersona(id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit, indietro:
             ZoomAnteprime()
             if (sel.isNotEmpty()) {
                 TextButton({ sel = sue.map { it.id }.toSet() }) { Text("Tutte") }
+                if (sel.size == 1) TextButton({ Stato.copertinaDaFoto(id, sel.first()); sel = emptySet() }) { Text("Usa come foto della persona") }
                 TextButton({ Stato.escludiFoto(tutteSel(), id); sel = emptySet() }) { Text("Togli") }
                 Button({ sposta = true }) { Text("Sposta in…") }
                 TextButton({ sel = emptySet() }) { Text("Annulla") }

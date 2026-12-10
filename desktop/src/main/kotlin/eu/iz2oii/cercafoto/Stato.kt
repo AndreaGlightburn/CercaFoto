@@ -195,6 +195,8 @@ object Stato {
         }
     }
     fun impostaSesso(id: Long, maschio: Float?) = op { Db.impostaSesso(id, maschio) }
+    fun impostaCopertina(personaId: Long, voltoId: Long) = op { Db.impostaCopertina(personaId, voltoId) }
+    fun copertinaDaFoto(personaId: Long, fotoId: Long) = op { Db.copertinaDaFoto(personaId, fotoId) }
     fun impostaSessoVolto(voltoId: Long, maschio: Float?) = op { Db.impostaSessoVolto(voltoId, maschio) }
     fun impostaEtaVolto(voltoId: Long, min: Float?, max: Float?) = op { Db.impostaEtaVolto(voltoId, min, max) }
     fun nascondi(id: Long, s: Boolean) = op { Db.nascondi(id, s) }

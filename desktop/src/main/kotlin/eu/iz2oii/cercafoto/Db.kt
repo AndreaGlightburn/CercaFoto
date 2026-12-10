@@ -429,6 +429,12 @@ object Db {
     /** versione del calcolo degli attributi dei volti (età mediata, abiti dal busto) */
     const val ATTRVER = 2   // 2 = anche sesso con seconda opinione CLIP
     fun impostaNascita(personaId: Long, nascita: String?) = u("UPDATE persona SET nascita = ? WHERE id = ?", nascita?.trim()?.ifBlank { null }, personaId)
+    /** foto che rappresenta la persona: un suo volto, oppure il volto più grande della persona in una foto */
+    fun impostaCopertina(personaId: Long, voltoId: Long) = u("UPDATE persona SET copertina = ? WHERE id = ?", voltoId, personaId)
+    fun copertinaDaFoto(personaId: Long, fotoId: Long) =
+        u("UPDATE persona SET copertina = (SELECT id FROM volto WHERE foto_id = ? AND persona_id = ? ORDER BY manuale, area DESC LIMIT 1) WHERE id = ? " +
+            "AND EXISTS (SELECT 1 FROM volto WHERE foto_id = ? AND persona_id = ?)", fotoId, personaId, personaId, fotoId, personaId)
+
     fun impostaSesso(personaId: Long, maschio: Float?) = u("UPDATE persona SET sesso = ? WHERE id = ?", maschio, personaId)
     fun impostaSessoVolto(voltoId: Long, maschio: Float?) = u("UPDATE volto SET sesso = ? WHERE id = ?", maschio, voltoId)
     fun sessoVolto(voltoId: Long): Float? { var r: Float? = null; q("SELECT sesso FROM volto WHERE id = ? AND sesso IS NOT NULL", voltoId) { r = it.getFloat(1) }; return r }

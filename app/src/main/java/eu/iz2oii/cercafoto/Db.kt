@@ -526,6 +526,15 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             "id=?", arrayOf(personaId.toString()))
     }
 
+    /** foto che rappresenta la persona: un suo volto, oppure il volto più grande della persona in una foto */
+    fun impostaCopertina(personaId: Long, voltoId: Long) {
+        writableDatabase.execSQL("UPDATE persona SET copertina = ? WHERE id = ?", arrayOf(voltoId, personaId))
+    }
+    fun copertinaDaFoto(personaId: Long, fotoId: Long) {
+        writableDatabase.execSQL("UPDATE persona SET copertina = (SELECT id FROM volto WHERE foto_id = ? AND persona_id = ? ORDER BY manuale, area DESC LIMIT 1) " +
+            "WHERE id = ? AND EXISTS (SELECT 1 FROM volto WHERE foto_id = ? AND persona_id = ?)", arrayOf(fotoId, personaId, personaId, fotoId, personaId))
+    }
+
     fun impostaSesso(personaId: Long, maschio: Float?) {
         writableDatabase.update("persona", ContentValues().apply { if (maschio == null) putNull("sesso") else put("sesso", maschio) }, "id=?", arrayOf(personaId.toString()))
     }

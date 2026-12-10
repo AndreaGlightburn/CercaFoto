@@ -28,6 +28,20 @@ class Consenso(val pi: android.app.PendingIntent, val dopo: () -> Unit, val annu
 
 @OptIn(FlowPreview::class)
 class AppVM(app: Application) : AndroidViewModel(app) {
+    // elenco Persone: posizione, ricerca, filtri e ordine restano quando si apre una persona e si torna indietro
+    val grigliaPersone = androidx.compose.foundation.lazy.grid.LazyGridState()
+    var cercaPersone by androidx.compose.runtime.mutableStateOf("")
+    var conNomePersone by androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+    var tuttePersone by androidx.compose.runtime.mutableStateOf(false)
+    var filtriPersone by androidx.compose.runtime.mutableStateOf(Filtri())
+    var ordinePersone by androidx.compose.runtime.mutableStateOf(
+        app.getSharedPreferences("impostazioni", android.content.Context.MODE_PRIVATE).getString("ordine_persone", "predefinito") ?: "predefinito")
+    fun cambiaOrdinePersone(o: String) {
+        ordinePersone = o
+        getApplication<Application>().getSharedPreferences("impostazioni", android.content.Context.MODE_PRIVATE).edit().putString("ordine_persone", o).apply()
+        viewModelScope.launch { grigliaPersone.scrollToItem(0) }
+    }
+
     private val db = Db.get(app)
 
     val foto = MutableStateFlow<List<FotoIdx>>(emptyList())
@@ -162,6 +176,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
     fun impostaSesso(id: Long, maschio: Float?) = op { db.impostaSesso(id, maschio) }
+    fun impostaCopertina(personaId: Long, voltoId: Long) = op { db.impostaCopertina(personaId, voltoId) }
+    fun copertinaDaFoto(personaId: Long, fotoId: Long) = op { db.copertinaDaFoto(personaId, fotoId) }
     fun impostaSessoVolto(voltoId: Long, maschio: Float?) = op { db.impostaSessoVolto(voltoId, maschio) }
     suspend fun sessoVolto(voltoId: Long) = withContext(Dispatchers.IO) { runCatching { db.sessoVolto(voltoId) }.getOrNull() }
     fun impostaEtaVolto(voltoId: Long, min: Float?, max: Float?) = op { db.impostaEtaVolto(voltoId, min, max) }
