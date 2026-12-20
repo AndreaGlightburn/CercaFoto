@@ -275,6 +275,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         runCatching { db.proposte(personaId, (Impostazioni.soglia(getApplication()) - 0.12f).coerceAtLeast(0.3f)) }.getOrDefault(emptyList())
     }
     fun confermaProposte(volti: List<Long>, personaId: Long) = op { db.assegnaVolti(volti, personaId) }
+    fun spostaProposte(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = op {
+        db.spostaProposte(volti, personaId, nuovoNome, daRifiutare)
+        messaggio.value = "${volti.size} volti spostati in «" + (nuovoNome?.trim() ?: persone.value.firstOrNull { it.id == personaId }?.nome ?: "gruppo senza nome") + "»"
+    }
     fun rifiutaProposta(voltoId: Long, personaId: Long) = viewModelScope.launch(Dispatchers.IO) { runCatching { db.rifiuta(voltoId, personaId) } }
 
     /** Somiglianza (0..1) di ogni altra persona rispetto a [id], dai vettori dei volti */

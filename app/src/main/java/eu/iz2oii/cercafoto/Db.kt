@@ -652,6 +652,27 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         } finally { db.endTransaction() }
     }
 
+    /**
+     * Volti proposti per [daRifiutare] ma che sono di un'altra persona: vanno in [personaId] (o in una nuova con [nuovoNome])
+     * e non verranno più proposti per [daRifiutare]. Restituisce l'id della persona di destinazione.
+     */
+    fun spostaProposte(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long): Long {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val dest = personaId ?: db.insert("persona", null, ContentValues().apply { put("nome", nuovoNome!!.trim()); put("copertina", volti.first()) })
+            val st = db.compileStatement("UPDATE volto SET persona_id = ? WHERE id = ?")
+            val rif = db.compileStatement("INSERT OR IGNORE INTO rifiuto(volto_id, persona_id) VALUES (?, ?)")
+            for (v in volti) {
+                st.bindLong(1, dest); st.bindLong(2, v); st.executeUpdateDelete()
+                rif.bindLong(1, v); rif.bindLong(2, daRifiutare); rif.executeInsert()
+            }
+            ricontaInterno(db)
+            db.setTransactionSuccessful()
+            return dest
+        } finally { db.endTransaction() }
+    }
+
     /** Crea una nuova persona con nome a partire da un volto */
     fun nuovaPersonaDaVolto(voltoId: Long, nome: String): Long {
         val db = writableDatabase
