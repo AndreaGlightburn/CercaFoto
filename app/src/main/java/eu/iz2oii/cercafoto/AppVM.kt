@@ -308,6 +308,17 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val rw = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching { ctx.contentResolver.takePersistableUriPermission(uri, rw) }
             .onFailure { runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        // stessa cartella già presente (es. per dare il permesso di scrittura): niente doppione, niente rianalisi
+        val id = runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+        val gia = Impostazioni.cartelle(ctx).firstOrNull { it == uri.toString() ||
+            runCatching { android.provider.DocumentsContract.getTreeDocumentId(android.net.Uri.parse(it)) }.getOrNull() == id }
+        if (gia != null) {
+            if (gia != uri.toString()) runCatching { ctx.contentResolver.takePersistableUriPermission(android.net.Uri.parse(gia), rw) }
+            Portatile.cancellaErrore(ctx, gia)
+            cartelle.value = Impostazioni.cartelle(ctx).toList()
+            Indicizzatore.avvia(ctx)
+            return
+        }
         val nuove = Impostazioni.cartelle(ctx) + uri.toString()
         Impostazioni.setCartelle(ctx, nuove); cartelle.value = nuove
         Indicizzatore.avvia(ctx, sostituisci = true)

@@ -22,6 +22,7 @@ object Portatile {
     fun setAttivo(ctx: Context, tree: String, v: Boolean) = pref(ctx).edit().putBoolean("portatile|$tree", v).remove("firma|$tree").apply()
     fun usate(ctx: Context) = pref(ctx).getInt("portatile_usate", 0)
     fun errore(ctx: Context, tree: String): String? = pref(ctx).getString("portatile_err|$tree", null)
+    fun cancellaErrore(ctx: Context, tree: String) { pref(ctx).edit().remove("portatile_err|$tree").remove("firma|$tree").apply() }
 
     /** Percorso relativo alla radice della cartella scelta, dal document id (es. "1A2B-3C4D:DCIM/a.jpg") */
     fun relativo(tree: String, uri: Uri): String? = runCatching {
@@ -173,7 +174,7 @@ object Portatile {
         }) } catch (t: Throwable) { Registro.scrivi(ctx, "Indice non scritto sul disco", t); Result.failure<Unit>(t) }
         pref(ctx).edit().apply {
             if (esito.isSuccess) { putString("firma|$tree", f); remove("portatile_err|$tree") }
-            else putString("portatile_err|$tree", "Non riesco a scrivere sul disco: riaggiungi la cartella per dare il permesso di scrittura")
+            else putString("portatile_err|$tree", "Non riesco a scrivere su questa unità: tocca «Dai il permesso» e conferma la stessa unità. Se resta l'errore, l'unità è solo in lettura sul telefono (es. formato NTFS): spegni l'interruttore.")
         }.apply()
     }
 

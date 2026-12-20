@@ -1569,7 +1569,14 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall)
                 val collegate = remember(cartelle) { Unita.uuidCollegati(ctx) }
                 val perCartella by produceState(emptyMap<String, Int>(), cartelle) { value = vm.fotoPerCartella() }
-                for (c in cartelle) Row(verticalAlignment = Alignment.CenterVertically) {
+                var daTogliere by remember { mutableStateOf<String?>(null) }
+                daTogliere?.let { t ->
+                    AlertDialog(onDismissRequest = { daTogliere = null }, title = { Text("Togliere ${nomeCartella(t)}?") },
+                        text = { Text("Vengono tolte dall'indice anche le ${perCartella[t] ?: 0} foto analizzate di questa unità: riaggiungendola andrebbero rianalizzate (o riprese dall'indice del PC, se c'è). Le foto sul disco non vengono toccate.") },
+                        confirmButton = { TextButton({ vm.rimuoviCartella(t); daTogliere = null }) { Text("Togli", color = MaterialTheme.colorScheme.error) } },
+                        dismissButton = { TextButton({ daTogliere = null }) { Text("Annulla") } })
+                }
+                for (c in cartelle) OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 4.dp)) { Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     val uuid = Unita.uuidDi(c)
                     val scollegata = uuid != null && uuid != "primary" && uuid != "home" && uuid !in collegate
                     Column(Modifier.weight(1f)) {
@@ -1582,10 +1589,13 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                             Switch(port, { port = it; Portatile.setAttivo(ctx, c, it); if (it) Indicizzatore.avvia(ctx, sostituisci = true) }, Modifier.scale(0.8f))
                             Text("Salva l'indice sul disco per il PC", style = MaterialTheme.typography.bodySmall)
                         }
-                        Portatile.errore(ctx, c)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                        Portatile.errore(ctx, c)?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            TextButton({ sceltaCartella.launch(android.net.Uri.parse(c)) }) { Text("Dai il permesso") }
+                        }
                     }
-                    IconButton({ vm.rimuoviCartella(c) }) { Icon(Icons.Default.Close, "Rimuovi") }
-                }
+                    IconButton({ daTogliere = c }) { Icon(Icons.Default.Close, "Rimuovi") }
+                } }
                 if (cartelle.isNotEmpty()) Text("Se sul disco c'è l'indice salvato da Cerca Foto per Windows (cartella nascosta .cercafoto), le foto già analizzate dal PC " +
                     "vengono riprese senza rianalizzarle" + (if (Portatile.usate(ctx) > 0) ": nell'ultimo aggiornamento ${Portatile.usate(ctx)}." else ".") +
                     " Con l'interruttore acceso il telefono salva a sua volta l'indice per il PC.", style = MaterialTheme.typography.bodySmall)
