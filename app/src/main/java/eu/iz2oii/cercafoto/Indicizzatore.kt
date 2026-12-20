@@ -92,12 +92,58 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         private const val CANALE = "indice"
         private const val NOTIFICA = 42
 
-        fun avvia(ctx: Context, sostituisci: Boolean = false, rianalisiVolti: Boolean = false) {
+        /** [rileggi] = rilegge davvero le cartelle esterne invece di usare l'elenco salvato (pulsante «Aggiorna indice», cartella nuova) */
+        fun avvia(ctx: Context, sostituisci: Boolean = false, rianalisiVolti: Boolean = false, rileggi: Boolean = sostituisci) {
             WorkManager.getInstance(ctx).enqueueUniqueWork(
                 NOME,
                 if (sostituisci || rianalisiVolti) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequestBuilder<Indicizzatore>().setInputData(workDataOf("rianalisi_volti" to rianalisiVolti)).build()
+                OneTimeWorkRequestBuilder<Indicizzatore>().setInputData(workDataOf("rianalisi_volti" to rianalisiVolti, "rileggi" to rileggi)).build()
             )
+        }
+
+        /**
+         * Elenco dei file di una cartella esterna salvato per qualche ora: se Android chiude l'app e l'analisi riparte,
+         * non serve riscorrere tutto il disco (su dischi grandi richiede minuti). Solo nomi e date, nella memoria privata dell'app.
+         */
+        private const val VALIDITA_ELENCO = 6 * 3_600_000L
+        private fun fileElenco(ctx: Context, tree: String) = java.io.File(java.io.File(ctx.filesDir, "elenchi").apply { mkdirs() }, "e" + Integer.toHexString(tree.hashCode()) + ".txt")
+
+        fun leggiCartellaSalvata(ctx: Context, tree: String, video: MutableList<MediaFoto>?, indici: MutableList<Uri>?, rileggi: Boolean,
+                                 avanza: ((Int) -> Unit)? = null): List<MediaFoto>? {
+            val f = fileElenco(ctx, tree)
+            if (!rileggi && f.exists() && System.currentTimeMillis() - f.lastModified() < VALIDITA_ELENCO) runCatching {
+                // l'unità deve essere collegata: basta una lettura della radice
+                val t = Uri.parse(tree)
+                ctx.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(t, DocumentsContract.getTreeDocumentId(t)),
+                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.close() ?: error("scollegata")
+                val out = ArrayList<MediaFoto>()
+                f.bufferedReader().useLines { righe ->
+                    for (r in righe) {
+                        val p = r.split('\t')
+                        when (p[0]) {
+                            "I" -> indici?.add(Uri.parse(p[1]))
+                            "F", "V" -> {
+                                val m = MediaFoto(p[1].toLong(), p[2].toLong(), p[2].toLong() / 1000, p[4], p[5], Uri.parse(p[6]), tree, dimensione = p[3].toLong())
+                                if (p[0] == "F") out += m else video?.add(m)
+                            }
+                        }
+                    }
+                }
+                if (out.isNotEmpty()) return out
+            }
+            val v0 = video?.size ?: 0
+            val l = leggiCartella(ctx, tree, video, indici, avanza) ?: return null
+            runCatching {
+                val tmp = java.io.File(f.path + ".tmp")
+                tmp.bufferedWriter().use { w ->
+                    fun riga(t: String, m: MediaFoto) = w.write("$t\t${m.id}\t${m.data}\t${m.dimensione}\t${m.nome.replace('\t', ' ')}\t${m.album.replace('\t', ' ')}\t${m.uri}\n")
+                    indici?.forEach { w.write("I\t$it\n") }
+                    for (m in l) riga("F", m)
+                    if (video != null) for (i in v0 until video.size) riga("V", video[i])
+                }
+                tmp.renameTo(f)
+            }
+            return l
         }
 
         fun ferma(ctx: Context) { WorkManager.getInstance(ctx).cancelUniqueWork(NOME); WorkManager.getInstance(ctx).cancelUniqueWork(NOME_VIDEO) }
@@ -440,10 +486,10 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         val motivo = if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { stopReason }.getOrDefault(-256) else -256
         val testo = when (motivo) {
             1 -> "annullata (nuovo avvio o «Ferma»)"; 2 -> "sostituita da un nuovo avvio"; 3 -> "tempo massimo superato"
-            4 -> "il sistema ha chiesto di fermarla"; 5, 6, 7, 8, 9 -> "vincoli non più soddisfatti (batteria/carica/memoria)"
-            10 -> "modalità risparmio energetico"; 11 -> "spazio insufficiente"; 12 -> "app sospesa dal sistema (ottimizzazione batteria)"
-            13 -> "app in secondo piano limitata"; 14 -> "quota di lavoro in background esaurita"; 15 -> "permessi cambiati"
-            16 -> "il sistema ha chiuso l'app (memoria)"; else -> "motivo $motivo"
+            4 -> "stato del telefono (es. risparmio energetico)"; 5, 6, 7, 8, 9 -> "vincoli non più soddisfatti (batteria/carica/rete/spazio)"
+            10 -> "quota di lavoro in background esaurita"; 11 -> "app limitata in background (impostazioni batteria)"
+            12 -> "app in sospensione (non usata di recente)"; 13 -> "fermata dall'utente dalle impostazioni"; 14 -> "il sistema era occupato"
+            else -> "motivo $motivo"
         }
         Registro.scrivi(ctx, "Analisi fermata da Android: $testo. Riprende da dove era arrivata.")
     }
@@ -502,7 +548,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         val trovati = HashMap<String, MutableList<Uri>>()
         for (c in cartelle) {
             val base = galleria.size
-            leggiCartella(ctx, c, if (Impostazioni.video(ctx)) video else null, trovati.getOrPut(c) { mutableListOf() }) { n ->
+            leggiCartellaSalvata(ctx, c, if (Impostazioni.video(ctx)) video else null, trovati.getOrPut(c) { mutableListOf() }, inputData.getBoolean("rileggi", false)) { n ->
                 setProgressAsync(workDataOf("fase" to "lettura", "fatte" to base + n, "totale" to 0))
             }?.let { galleria += it; raggiungibili += c }
         }

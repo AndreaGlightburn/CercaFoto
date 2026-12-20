@@ -535,6 +535,14 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             "WHERE id = ? AND EXISTS (SELECT 1 FROM volto WHERE foto_id = ? AND persona_id = ?)", arrayOf(fotoId, personaId, personaId, fotoId, personaId))
     }
 
+    fun fotoPerCartella(): Map<String, Int> {
+        val m = HashMap<String, Int>()
+        readableDatabase.rawQuery("SELECT cartella, COUNT(*) FROM foto WHERE cartella IS NOT NULL AND video_id = 0 GROUP BY cartella", null).use { c ->
+            while (c.moveToNext()) m[c.getString(0)] = c.getInt(1)
+        }
+        return m
+    }
+
     fun impostaSesso(personaId: Long, maschio: Float?) {
         writableDatabase.update("persona", ContentValues().apply { if (maschio == null) putNull("sesso") else put("sesso", maschio) }, "id=?", arrayOf(personaId.toString()))
     }

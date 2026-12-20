@@ -1509,7 +1509,7 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (av.attivo) OutlinedButton({ Indicizzatore.ferma(ctx) }) { Text("Ferma") }
-                    else Button({ Indicizzatore.avvia(ctx) }) { Text("Aggiorna indice") }
+                    else Button({ Indicizzatore.avvia(ctx, rileggi = true) }) { Text("Aggiorna indice") }
                 }
                 Text("La prima analisi può durare a lungo (circa 2-4 foto al secondo): continua anche a schermo spento, con una notifica.",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
@@ -1568,11 +1568,15 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                 Text("La galleria (memoria interna e scheda SD) è già inclusa. Qui puoi aggiungere chiavette e dischi USB-C o altre cartelle: quando li ricolleghi, le foto nuove vengono cercate da sole.",
                     style = MaterialTheme.typography.bodySmall)
                 val collegate = remember(cartelle) { Unita.uuidCollegati(ctx) }
+                val perCartella by produceState(emptyMap<String, Int>(), cartelle) { value = vm.fotoPerCartella() }
                 for (c in cartelle) Row(verticalAlignment = Alignment.CenterVertically) {
                     val uuid = Unita.uuidDi(c)
                     val scollegata = uuid != null && uuid != "primary" && uuid != "home" && uuid !in collegate
                     Column(Modifier.weight(1f)) {
-                        Text(nomeCartella(c) + if (scollegata) "  (scollegata)" else "", style = MaterialTheme.typography.bodyMedium)
+                        Text(nomeCartella(c) + if (scollegata) "  (scollegata)" else "  (collegata)", style = MaterialTheme.typography.bodyMedium)
+                        // stesso nome per più unità (es. dischi uguali o partizioni): l'identificativo del volume e le foto le distinguono
+                        Text(listOfNotNull(uuid?.takeIf { it != "primary" && it != "home" }?.let { "ID unità $it" }, "${perCartella[c] ?: 0} foto indicizzate")
+                            .joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                         var port by remember(c) { mutableStateOf(Portatile.attivo(ctx, c)) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(port, { port = it; Portatile.setAttivo(ctx, c, it); if (it) Indicizzatore.avvia(ctx, sostituisci = true) }, Modifier.scale(0.8f))

@@ -156,8 +156,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             try {
                 do {
                     ricaricaAncora = false
-                    val (f, p, c) = withContext(Dispatchers.IO) { Triple(db.caricaFoto(), db.caricaPersone(), db.conteggi()) }
-                    foto.value = f; persone.value = p; conteggi.value = c; caricato.value = true
+                    // prima i numeri e le persone (veloci), poi l'elenco completo delle foto (lento con molte foto)
+                    conteggi.value = withContext(Dispatchers.IO) { db.conteggi() }
+                    persone.value = withContext(Dispatchers.IO) { db.caricaPersone() }
+                    foto.value = withContext(Dispatchers.IO) { db.caricaFoto() }; caricato.value = true
                     nVideo.value = withContext(Dispatchers.IO) { db.contaVideo() }
                     videoInAttesa.value = Impostazioni.videoInAttesa(getApplication())
                 } while (ricaricaAncora)
@@ -298,6 +300,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun rifiutaUnita(uuid: String) {
         Unita.rifiuta(getApplication(), uuid); aggiornaUnita()
     }
+
+    suspend fun fotoPerCartella(): Map<String, Int> = withContext(Dispatchers.IO) { runCatching { db.fotoPerCartella() }.getOrDefault(emptyMap()) }
 
     fun aggiungiCartella(uri: android.net.Uri) {
         val ctx = getApplication<Application>()
