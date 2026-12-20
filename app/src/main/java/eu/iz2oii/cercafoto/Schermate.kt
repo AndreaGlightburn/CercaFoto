@@ -1484,6 +1484,14 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                 if (nVideo > 0) Text("Video analizzati: $nVideo")
                 Text("Volti trovati: $nVolti")
                 Text("Persone riconosciute: $nPersone")
+                val sv by produceState<Db.StatoVolti?>(null, nVolti, nPersone) { value = vm.statoVolti() }
+                sv?.let { s ->
+                    val tot = (s.conNome + s.inGruppi + s.liberi).coerceAtLeast(1)
+                    Text("• con un nome: ${s.conNome} volti (${s.conNome * 100 / tot}%) in ${s.persone} persone", style = MaterialTheme.typography.bodySmall)
+                    Text("• da riconoscere: ${s.inGruppi + s.liberi} volti — ${s.inGruppi} in ${s.gruppi} gruppi senza nome, ${s.liberi} non ancora raggruppati",
+                        style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                    if (s.esclusi > 0) Text("• tolti dai gruppi o in foto doppie: ${s.esclusi}", style = MaterialTheme.typography.bodySmall)
+                }
                 Spacer(Modifier.height(8.dp))
                 when {
                     av.attivo && av.fase == "volti" -> { Text("Raggruppo i volti…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }

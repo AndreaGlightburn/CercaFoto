@@ -278,6 +278,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         runCatching { db.proposte(personaId, alto - (alto - basso) * ampiezza, massimo, conScartati) }.getOrDefault(emptyList())
     }
     val totaleProposte get() = db.totaleProposte
+    suspend fun statoVolti() = withContext(Dispatchers.IO) { runCatching { db.statoVolti() }.getOrNull() }
     fun confermaProposte(volti: List<Long>, personaId: Long) = op { db.assegnaVolti(volti, personaId) }
     fun spostaProposte(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = op {
         db.spostaProposte(volti, personaId, nuovoNome, daRifiutare)

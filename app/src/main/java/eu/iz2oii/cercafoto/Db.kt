@@ -480,6 +480,23 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         )
     }
 
+    class StatoVolti(val conNome: Int, val persone: Int, val inGruppi: Int, val gruppi: Int, val liberi: Int, val esclusi: Int)
+
+    /** Quanti volti hanno già un nome e quanti restano da riconoscere */
+    fun statoVolti(): StatoVolti {
+        val db = readableDatabase
+        fun n(q: String) = db.rawQuery(q, null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        val nominate = "(SELECT id FROM persona WHERE nome IS NOT NULL AND nome <> '')"
+        return StatoVolti(
+            n("SELECT COUNT(*) FROM volto WHERE persona_id IN $nominate"),
+            n("SELECT COUNT(*) FROM persona WHERE nome IS NOT NULL AND nome <> ''"),
+            n("SELECT COUNT(*) FROM volto WHERE persona_id > 0 AND persona_id NOT IN $nominate"),
+            n("SELECT COUNT(*) FROM persona WHERE (nome IS NULL OR nome = '') AND foto >= 2"),
+            n("SELECT COUNT(*) FROM volto WHERE persona_id = 0"),
+            n("SELECT COUNT(*) FROM volto WHERE persona_id < 0"),
+        )
+    }
+
     /** Foto che contengono almeno un volto non assegnato a una persona con nome (esclusi quelli tolti a mano) */
     fun fotoConVoltiSenzaNome(): List<Pair<Long, Uri>> {
         val out = ArrayList<Pair<Long, Uri>>()
