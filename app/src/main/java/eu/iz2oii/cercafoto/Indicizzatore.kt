@@ -235,12 +235,12 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
                             continue
                         }
                         if (nome.startsWith(".")) continue
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) coda.addLast(id to nome)
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) { if (nome !in CARTELLE_IGNORATE) coda.addLast(id to nome) }
                         else if (mime.startsWith("image/")) {
                             val u = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
                             val mod = if (it.isNull(3)) 0L else it.getLong(3)
                             out += MediaFoto(idEsterno(u.toString()), mod, mod / 1000, nome, album, u, tree, dimensione = dim)
-                        } else if (video != null && mime.startsWith("video/")) {
+                        } else if (video != null && mime.startsWith("video/") && videoVero(nome, mime, dim)) {
                             val u = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
                             val mod = if (it.isNull(3)) 0L else it.getLong(3)
                             video += MediaFoto(idEsterno(u.toString()), mod, mod / 1000, nome, album, u, tree, dimensione = dim)
@@ -250,6 +250,17 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             }
             out
         }.getOrNull()
+
+        /** cartelle di programmi e di sistema: niente foto da cercare, solo migliaia di file */
+        private val CARTELLE_IGNORATE = setOf("node_modules", "System Volume Information", "\$RECYCLE.BIN", "__pycache__", "site-packages", "Android", "LOST.DIR")
+
+        /** ".ts" è anche il formato dei file TypeScript (es. index.d.ts): Android li scambia per video MPEG-TS */
+        fun videoVero(nome: String, mime: String, dim: Long): Boolean {
+            val n = nome.lowercase()
+            if (n.endsWith(".d.ts") || (dim in 0 until 50_000L)) return false
+            if (mime == "video/mp2t" && dim in 0 until 1_000_000L) return false
+            return true
+        }
 
         private val formatoExif = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
 
@@ -356,7 +367,11 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
                     if (soloInCarica && !inCarica(ctx) && !Impostazioni.videoSempre(ctx)) { avviaVideoInCarica(ctx); break }
                     progresso("video", i, daFare.size, "Video ${i + 1} di ${daFare.size}: ${m.nome}", m.nome)
                     Registro.inizio(ctx, "video:${m.id}")
-                    runCatching { analizzaVideo(db, an, m) }.onFailure { Registro.scrivi(ctx, "Video ${m.nome}", it) }
+                    runCatching { analizzaVideo(db, an, m) }.onFailure {
+                        Registro.scrivi(ctx, "Video non leggibile, saltato: ${m.nome}", it)
+                        // segnato come fatto (senza fotogrammi): non si riprova a ogni avvio
+                        runCatching { db.salvaVideo(m, 0L); db.chiudiVideo(m.id, 0) }
+                    }
                     Registro.fine(ctx)
                     fatti++
                     Impostazioni.setVideoInAttesa(ctx, daFare.size - fatti)

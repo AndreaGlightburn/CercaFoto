@@ -305,8 +305,10 @@ fun GrigliaFoto(
     onLongClick: ((FotoIdx) -> Unit)? = null, onClick: (Int) -> Unit,
 ) {
     val ctx = LocalContext.current
+    // se per qualche motivo la stessa foto compare due volte, chiavi diverse invece di far chiudere l'app
+    val unici = remember(lista) { lista.mapTo(HashSet(lista.size)) { it.id }.size == lista.size }
     LazyVerticalGrid(GridCells.Adaptive(100.dp), modifier.fillMaxSize(), contentPadding = PaddingValues(2.dp)) {
-        items(lista.size, key = { lista[it].id }) { i ->
+        items(lista.size, key = { if (unici) lista[it].id else "${lista[it].id}#$it" }) { i ->
             val f = lista[i]
             val sel = f.id in selezionate
             Box(Modifier.aspectRatio(1f).padding(1.dp)
