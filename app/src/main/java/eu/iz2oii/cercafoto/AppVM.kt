@@ -315,7 +315,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (gia != null) {
             if (gia != uri.toString()) runCatching { ctx.contentResolver.takePersistableUriPermission(android.net.Uri.parse(gia), rw) }
             Portatile.cancellaErrore(ctx, gia)
-            cartelle.value = Impostazioni.cartelle(ctx).toList()
+            cartelle.value = Impostazioni.cartelle(ctx)
             Indicizzatore.avvia(ctx)
             return
         }
