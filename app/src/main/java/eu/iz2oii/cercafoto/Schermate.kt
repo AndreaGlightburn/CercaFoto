@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -450,6 +451,7 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
     var messaggio by remember { mutableStateOf<String?>(null) }
     var lettore by remember { mutableStateOf<Long?>(null) }
     var metadati by remember { mutableStateOf(false) }
+    var copie by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(stato.settledPage) {
         val id = lista.getOrNull(stato.settledPage)?.id
@@ -573,6 +575,7 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
                         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${f.lat},${f.lon}?q=${f.lat},${f.lon}"))) }
                     }) { Text("Apri sulla mappa") }
                     TextButton({ metadati = true }) { Text("Metadati") }
+                    if (f.copie > 0) TextButton({ copie = true }) { Text("Copie (${f.copie})") }
                 }
                 val nomi = persone.filter { it.id in f.persone }.map { it.nome ?: "persona senza nome" }
                 if (f.volti > 0) Text("Volti: ${f.volti}" + if (nomi.isNotEmpty()) " — ${nomi.joinToString(", ")}" else "", color = Color.White)
@@ -621,6 +624,7 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
         }
     }
     if (metadati) lista.getOrNull(stato.currentPage)?.let { x -> DialogoMetadati(vm, tutte.firstOrNull { it.id == x.id } ?: x) { metadati = false } }
+    if (copie) lista.getOrNull(stato.currentPage)?.let { x -> DialogoCopie(vm, x) { copie = false } }
     lettore?.let { ms ->
         lista.getOrNull(stato.currentPage)?.video?.let { v -> LettoreVideo(v, ms) { lettore = null } }
     }
@@ -1525,6 +1529,8 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
 
         CardBatteria()
 
+        CardDoppioni(vm)
+
         CardErrori(av.attivo)
 
         if (accessoParziale(ctx)) {
@@ -1722,7 +1728,7 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
     var scegli by remember { mutableStateOf(false) }
     var nuova by remember { mutableStateOf(false) }
     // allargamento progressivo: più ampiezza = volti meno simili; «anche scartati» ripropone quelli esclusi in passato
-    var ampiezza by remember { mutableFloatStateOf(0.3f) }
+    var ampiezza by remember { mutableFloatStateOf(0f) }   // si parte stretti: sei tu ad allargare
     var massimo by remember { mutableIntStateOf(80) }
     var conScartati by remember { mutableStateOf(false) }
     LaunchedEffect(giro, massimo, conScartati) { lista = null; sel = emptySet(); lista = vm.proposte(p.id, ampiezza, massimo, conScartati) }
@@ -1760,7 +1766,7 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
                         if (ampiezza < 0.95f) " Prova ad allargare la ricerca." else "", Modifier.padding(16.dp))
                     else -> {
                         if (sel.isEmpty()) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${l.size} proposte" + if (confermate > 0) " · $confermate aggiunte" else "", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
+                            Text("${l.size} di ${vm.totaleProposte} trovate" + if (confermate > 0) " · $confermate aggiunte" else "", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
                             TextButton({ vm.confermaProposte(l.map { it.voltoId }, p.id); confermate += l.size; giro++ }) { Text("Tutte ✓") }
                             TextButton({ giro++ }) { Text("Aggiorna") }
                             if (l.size >= massimo) TextButton({ massimo += 80 }) { Text("Altre 80") }
@@ -1810,5 +1816,99 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
             text = { OutlinedTextField(nome, { nome = it }, singleLine = true, label = { Text("Nome") }) },
             confirmButton = { TextButton({ vm.spostaProposte(sel.toList(), null, nome, p.id); togli(sel); nuova = false }, enabled = nome.isNotBlank() && sel.isNotEmpty()) { Text("Crea e sposta") } },
             dismissButton = { TextButton({ nuova = false }) { Text("Annulla") } })
+    }
+}
+
+
+private fun dove(d: Db.Doppio) = (d.cartella?.let { nomeCartella(it) } ?: "Galleria del telefono") + " · " + listOf(d.album, d.nome).filter { it.isNotBlank() }.joinToString(" / ")
+
+/** Copie unite a questa foto: dove sono e come separarle */
+@Composable
+fun DialogoCopie(vm: AppVM, f: FotoIdx, chiudi: () -> Unit) {
+    var l by remember { mutableStateOf<List<Db.Doppio>>(emptyList()) }
+    LaunchedEffect(f.id) { l = vm.copieDi(f.id) }
+    AlertDialog(onDismissRequest = chiudi, title = { Text("Copie uguali") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("Questa foto: ${f.album} / ${f.nome}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+            for (d in l) Text("• " + dove(d), style = MaterialTheme.typography.bodySmall)
+            Text("I file restano dove sono: nell'app conta solo questa.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+        } },
+        confirmButton = { TextButton(chiudi) { Text("Chiudi") } },
+        dismissButton = { TextButton({ vm.separaCopie(f.id); chiudi() }) { Text("Separa") } })
+}
+
+@Composable
+private fun CardDoppioni(vm: AppVM) {
+    var apri by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Foto doppie", fontWeight = FontWeight.Bold)
+            Text("Cerca le foto uguali (sullo stesso disco o su dischi diversi) e decidi tu quali unire: i file restano dove sono, nell'app compare una foto sola.",
+                style = MaterialTheme.typography.bodySmall)
+            OutlinedButton({ apri = true }, Modifier.padding(top = 6.dp)) { Text("Cerca doppioni") }
+        }
+    }
+    if (apri) DialogoDoppioni(vm) { apri = false }
+}
+
+/** Gruppi di foto uguali da unire su scelta: si sceglie quale tenere come principale */
+@Composable
+fun DialogoDoppioni(vm: AppVM, chiudi: () -> Unit) {
+    var gruppi by remember { mutableStateOf<List<List<Db.Doppio>>?>(null) }
+    var avanz by remember { mutableStateOf(0 to 0) }
+    val scelte = remember { mutableStateMapOf<Int, Long>() }
+    var fatti by remember { mutableStateOf(setOf<Int>()) }
+    LaunchedEffect(Unit) { gruppi = vm.doppioni { a, b -> avanz = a to b } }
+    fun principaleDi(i: Int, g: List<Db.Doppio>) = scelte[i] ?: (g.firstOrNull { it.cartella == null } ?: g.first()).id
+    androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
+                    Text("Foto doppie", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                }
+                val gg = gruppi
+                when {
+                    gg == null -> Column(Modifier.padding(16.dp)) {
+                        Text("Confronto le foto con stessa data di scatto o stesso nome… ${avanz.first} di ${avanz.second}")
+                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                    }
+                    gg.isEmpty() -> Text("Nessuna foto doppia trovata.", Modifier.padding(16.dp))
+                    else -> {
+                        val restanti = gg.indices.filter { it !in fatti }
+                        Text("${restanti.size} gruppi di foto uguali. Tocca la foto da tenere come principale (bordo blu), poi «Unisci». " +
+                            "Se non sono davvero uguali premi «Diverse»: non te le riproporrà.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp, 0.dp))
+                        Row(Modifier.padding(horizontal = 8.dp)) {
+                            TextButton({
+                                for (i in restanti) { val g = gg[i]; val p = principaleDi(i, g); vm.unisciCopie(p, g.map { it.id } - p) }
+                                fatti = fatti + restanti
+                            }) { Text("Unisci tutti i ${restanti.size} gruppi") }
+                        }
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(restanti, key = { it }) { i ->
+                                val g = gg[i]; val p = principaleDi(i, g)
+                                OutlinedCard(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(8.dp)) {
+                                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            for (d in g) Column(Modifier.width(128.dp).clickable { scelte[i] = d.id }) {
+                                                AsyncImage(ImageRequest.Builder(LocalContext.current).data(d.uri).size(300).build(), null, contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.size(128.dp).clip(RoundedCornerShape(6.dp))
+                                                        .then(if (d.id == p) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)) else Modifier))
+                                                Text(dove(d), style = MaterialTheme.typography.labelSmall, maxLines = 3)
+                                            }
+                                        }
+                                        Row {
+                                            Button({ vm.unisciCopie(p, g.map { it.id } - p); fatti = fatti + i }) { Text("Unisci") }
+                                            Spacer(Modifier.width(8.dp))
+                                            TextButton({ vm.segnaDiversi(g.map { it.id }); fatti = fatti + i }) { Text("Diverse") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

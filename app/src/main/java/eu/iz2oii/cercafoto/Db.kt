@@ -48,6 +48,8 @@ data class FotoIdx(
     val lat: Double? = null,
     val lon: Double? = null,
     val luogo: Int = 0,
+    /** quante copie uguali (unite da te) rappresenta questa foto */
+    val copie: Int = 0,
 ) {
     val testoManuali: String = if (manuali.isEmpty()) "" else Testo.normalizza(manuali.joinToString(" "))
     val isVideo get() = video != null
@@ -87,7 +89,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 11) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 12) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -98,6 +100,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             inst ?: Db(ctx.applicationContext).also { inst = it }
         }
         const val ESCLUSO = -2L
+        /** volti delle foto unite come copie: ignorati da gruppi, conteggi e proposte */
+        const val COPIA = -3L
         /** 3 = età media di più letture e abiti dal busto */
         const val VERSIONE = 3
 
@@ -122,7 +126,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 11)
+        onUpgrade(db, 1, 12)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -165,6 +169,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             for (col in listOf("eta_min REAL", "eta_max REAL", "capo TEXT")) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN $col") }
             runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN data_exif INTEGER DEFAULT 0") }
             runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
+        }
+        if (o < 12) {
+            // foto uguali unite a mano: la copia resta sul disco ma nell'app conta solo la principale
+            runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN copia_di INTEGER DEFAULT 0") }
+            db.execSQL("CREATE TABLE IF NOT EXISTS diversi(a INTEGER, b INTEGER, PRIMARY KEY(a, b))")
         }
         if (o < 11) {
             // volti indicati come «non è questa persona»: non vengono più proposti né raggruppati con lei
@@ -408,6 +417,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             attr.getOrPut(x.foto) { mutableListOf() }.add(VoltoAttr(x.persona, e.eta, e.maschio, x.capelli, x.abiti, x.area, e.min, e.max, e.fonte, x.id, x.capo))
         }
         val out = ArrayList<FotoIdx>()
+        val copie = HashMap<Long, Int>()
+        db.rawQuery("SELECT copia_di, COUNT(*) FROM foto WHERE IFNULL(copia_di, 0) <> 0 GROUP BY copia_di", null).use { c -> while (c.moveToNext()) copie[c.getLong(0)] = c.getInt(1) }
         // stringhe ripetute (cartelle, album, etichette, fotocamere) tenute in memoria una volta sola
         val unico = HashMap<String, String>()
         val uriVideo = HashMap<String, Uri>()
@@ -418,13 +429,14 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         }
         db.rawQuery("SELECT f.id, f.data, f.nome, f.album, f.etichette, f.volti, f.sorriso, f.testo, f.colori, f.uri, f.cartella, f.manuali, f.rimosse, v.uri, f.tempo, v.durata, " +
             "f.fotocamera, f.lat, f.lon, f.luogo " +
-            "FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 ORDER BY f.data DESC", null).use { c ->
+            "FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 WHERE IFNULL(f.copia_di, 0) = 0 ORDER BY f.data DESC", null).use { c ->
             while (c.moveToNext()) {
                 val rimosse = c.getString(12)?.takeIf { it.isNotBlank() }?.split(';')?.filter { it.isNotBlank() }?.map { u(it) }?.toSet() ?: emptySet()
                 val et = mappa(decodifica(c.getString(4)).let { m -> if (rimosse.isEmpty()) m else m.filterKeys { it !in rimosse } })
                 val testo = c.getString(7) ?: ""
                 val norm = if (testo.isEmpty()) "" else Testo.normalizza(testo).let { if (it == testo) testo else it }
                 out += FotoIdx(
+                    copie = copie[c.getLong(0)] ?: 0,
                     id = c.getLong(0), data = c.getLong(1), nome = c.getString(2) ?: "",
                     album = u(c.getString(3)), etichette = et, volti = c.getInt(5),
                     sorriso = c.getFloat(6), testo = norm, testoOriginale = testo,
@@ -618,6 +630,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         val rifiutati = HashSet<Long>()
         readableDatabase.rawQuery("SELECT volto_id FROM rifiuto WHERE persona_id = ?", arrayOf(personaId.toString())).use { c -> while (c.moveToNext()) rifiutati += c.getLong(0) }
         val migliori = java.util.PriorityQueue<Pair<Float, Long>>(compareBy { it.first })
+        var totale = 0
         // con [conScartati] tornano anche i volti scartati per lei (✗) e quelli tolti da ogni gruppo
         val minP = if (conScartati) ESCLUSO else 0L
         readableDatabase.rawQuery("SELECT id, emb, persona_id FROM volto WHERE emb IS NOT NULL AND persona_id >= ? AND persona_id <> ?", arrayOf(minP.toString(), personaId.toString())).use { c ->
@@ -626,9 +639,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
                 if (p in nominate || (!conScartati && id in rifiutati)) continue
                 val s = dot(centro, c.getBlob(1).toFloats())
                 if (s < minimo) continue
+                totale++
                 migliori.add(s to id); if (migliori.size > massimo) migliori.poll()
             }
         }
+        totaleProposte = totale
         if (migliori.isEmpty()) return emptyList()
         val sim = migliori.associate { it.second to it.first }
         val out = ArrayList<Proposta>()
@@ -679,6 +694,71 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             db.setTransactionSuccessful()
             return dest
         } finally { db.endTransaction() }
+    }
+
+    // ------------------------------------------------------------ foto doppie (unione solo su scelta dell'utente)
+
+    /** quanti volti superavano la soglia nell'ultima ricerca di proposte (anche oltre quelli mostrati) */
+    @Volatile var totaleProposte = 0
+
+    class Doppio(val id: Long, val uri: Uri, val nome: String, val album: String, val cartella: String?, val data: Long, val volti: Int)
+
+    /** Gruppi di possibili doppioni: stessa data di scatto (al secondo) e stessi volti, oppure stesso nome e volti se manca la data */
+    fun candidatiDoppi(): List<List<Doppio>> {
+        val perChiave = HashMap<String, MutableList<Doppio>>()
+        readableDatabase.rawQuery("SELECT id, uri, nome, album, cartella, IFNULL(data_exif, 0), volti, data FROM foto WHERE video_id = 0 AND IFNULL(copia_di, 0) = 0", null).use { c ->
+            while (c.moveToNext()) {
+                val d = Doppio(c.getLong(0), uriDi(c.getLong(0), c.getString(1)), c.getString(2) ?: "", c.getString(3) ?: "", c.getString(4), c.getLong(7), c.getInt(6))
+                val ex = c.getLong(5)
+                val k = if (ex > 0) "d${ex / 1000}|${d.volti}" else "n${d.nome.lowercase()}|${d.volti}"
+                perChiave.getOrPut(k) { mutableListOf() }.add(d)
+            }
+        }
+        val diversi = HashSet<Long>()
+        readableDatabase.rawQuery("SELECT a, b FROM diversi", null).use { c -> while (c.moveToNext()) diversi += c.getLong(0) * 31 + c.getLong(1) }
+        return perChiave.values.filter { it.size in 2..12 }.mapNotNull { g ->
+            // tolte le coppie già indicate come diverse
+            val tenuti = g.filter { a -> g.any { b -> b.id != a.id && (minOf(a.id, b.id) * 31 + maxOf(a.id, b.id)) !in diversi } }
+            tenuti.takeIf { it.size >= 2 }
+        }
+    }
+
+    fun unisciCopie(principale: Long, copie: List<Long>) {
+        if (copie.isEmpty()) return
+        val db = writableDatabase
+        val ids = copie.joinToString(",")
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE foto SET copia_di = ? WHERE copia_di IN ($ids)", arrayOf(principale))
+            db.execSQL("UPDATE foto SET copia_di = ? WHERE id IN ($ids)", arrayOf(principale))
+            db.execSQL("UPDATE volto SET persona_id = $COPIA WHERE foto_id IN ($ids)")
+            ricontaInterno(db)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun separaCopie(principale: Long) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE volto SET persona_id = 0 WHERE persona_id = $COPIA AND foto_id IN (SELECT id FROM foto WHERE copia_di = ?)", arrayOf(principale))
+            db.execSQL("UPDATE foto SET copia_di = 0 WHERE copia_di = ?", arrayOf(principale))
+            ricontaInterno(db)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun copieDi(principale: Long): List<Doppio> {
+        val l = ArrayList<Doppio>()
+        readableDatabase.rawQuery("SELECT id, uri, nome, album, cartella, data, volti FROM foto WHERE copia_di = ?", arrayOf(principale.toString())).use { c ->
+            while (c.moveToNext()) l += Doppio(c.getLong(0), uriDi(c.getLong(0), c.getString(1)), c.getString(2) ?: "", c.getString(3) ?: "", c.getString(4), c.getLong(5), c.getInt(6))
+        }
+        return l
+    }
+
+    fun segnaDiversi(ids: List<Long>) {
+        val db = writableDatabase
+        for (a in ids) for (b in ids) if (a < b) db.execSQL("INSERT OR IGNORE INTO diversi(a, b) VALUES (?, ?)", arrayOf(a, b))
     }
 
     /** Crea una nuova persona con nome a partire da un volto */

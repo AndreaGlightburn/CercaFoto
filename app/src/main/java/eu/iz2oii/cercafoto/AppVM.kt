@@ -273,14 +273,52 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     /** [ampiezza] 0 = solo volti molto simili … 1 = ricerca larga (più proposte, più errori) */
     suspend fun proposte(personaId: Long, ampiezza: Float = 0.3f, massimo: Int = 80, conScartati: Boolean = false): List<Db.Proposta> = withContext(Dispatchers.IO) {
-        val alto = Impostazioni.soglia(getApplication()); val basso = 0.2f
+        // 0 = molto stretto (più severo della soglia dei gruppi), 1 = molto largo
+        val alto = (Impostazioni.soglia(getApplication()) + 0.1f).coerceAtMost(0.9f); val basso = 0.2f
         runCatching { db.proposte(personaId, alto - (alto - basso) * ampiezza, massimo, conScartati) }.getOrDefault(emptyList())
     }
+    val totaleProposte get() = db.totaleProposte
     fun confermaProposte(volti: List<Long>, personaId: Long) = op { db.assegnaVolti(volti, personaId) }
     fun spostaProposte(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = op {
         db.spostaProposte(volti, personaId, nuovoNome, daRifiutare)
         messaggio.value = "${volti.size} volti spostati in «" + (nuovoNome?.trim() ?: persone.value.firstOrNull { it.id == personaId }?.nome ?: "gruppo senza nome") + "»"
     }
+    /** Gruppi di foto uguali: candidati dal database, poi confermati confrontando le immagini ridotte (impronta dHash) */
+    suspend fun doppioni(avanza: (Int, Int) -> Unit): List<List<Db.Doppio>> = withContext(Dispatchers.IO) {
+        val ctx = getApplication<Application>()
+        val cand = runCatching { db.candidatiDoppi() }.getOrDefault(emptyList())
+        val out = ArrayList<List<Db.Doppio>>()
+        for ((i, g) in cand.withIndex()) {
+            if (i % 10 == 0) withContext(Dispatchers.Main) { avanza(i, cand.size) }
+            val impronte = g.associateWith { d -> runCatching { impronta(caricaBitmap(ctx, d.uri, 96)) }.getOrNull() }
+            val resti = g.filter { impronte[it] != null }.toMutableList()
+            while (resti.size >= 2) {
+                val a = resti.removeAt(0)
+                val uguali = resti.filter { java.lang.Long.bitCount(impronte[a]!! xor impronte[it]!!) <= 4 }
+                if (uguali.isNotEmpty()) { out += listOf(a) + uguali; resti.removeAll(uguali.toSet()) }
+            }
+        }
+        out
+    }
+
+    /** impronta di 64 bit: differenze di luminosità su una griglia 9×8 (uguale per copie ridimensionate o ricompresse) */
+    private fun impronta(b: android.graphics.Bitmap): Long {
+        val s = android.graphics.Bitmap.createScaledBitmap(b, 9, 8, true)
+        var h = 0L; var k = 0
+        for (y in 0 until 8) for (x in 0 until 8) {
+            fun lum(p: Int) = ((p shr 16) and 255) * 3 + ((p shr 8) and 255) * 6 + (p and 255)
+            if (lum(s.getPixel(x, y)) > lum(s.getPixel(x + 1, y))) h = h or (1L shl k)
+            k++
+        }
+        if (s !== b) s.recycle(); b.recycle()
+        return h
+    }
+
+    fun unisciCopie(principale: Long, copie: List<Long>) = op { db.unisciCopie(principale, copie) }
+    fun separaCopie(principale: Long) = op { db.separaCopie(principale); messaggio.value = "Copie separate: tornano foto distinte" }
+    fun segnaDiversi(ids: List<Long>) = viewModelScope.launch(Dispatchers.IO) { runCatching { db.segnaDiversi(ids) } }
+    suspend fun copieDi(principale: Long) = withContext(Dispatchers.IO) { runCatching { db.copieDi(principale) }.getOrDefault(emptyList()) }
+
     fun rifiutaProposta(voltoId: Long, personaId: Long) = viewModelScope.launch(Dispatchers.IO) { runCatching { db.rifiuta(voltoId, personaId) } }
 
     /** Somiglianza (0..1) di ogni altra persona rispetto a [id], dai vettori dei volti */
