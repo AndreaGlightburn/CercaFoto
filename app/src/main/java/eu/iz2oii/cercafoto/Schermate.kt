@@ -1496,9 +1496,16 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                         Text("Analisi foto ${av.fatte} di ${av.totale}" + (if (av.prima > 0) " (altre ${av.prima} già fatte e salvate)" else ""))
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
-                    av.attivo -> { Text("Lettura della galleria…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    av.attivo -> {
+                        Text(if (av.fase == "lettura" && av.fatte > 0) "Lettura della galleria… ${av.fatte} file trovati" else "Lettura della galleria…")
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
                     else -> Text("Indice aggiornato. Le foto nuove vengono analizzate ogni volta che apri l'app.")
                 }
+                if (av.attivo) av.restanteMs?.let { ms ->
+                    Text("Manca " + Stimatore.testo(ms) + (if (av.fase == "analisi") ". Poi alcune fasi più brevi (raggruppamento volti, metadati${if (Impostazioni.video(ctx)) ", video" else ""})." else ""),
+                        style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                } ?: run { if (av.attivo && av.totale > 0) Text("Calcolo il tempo che manca…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (av.attivo) OutlinedButton({ Indicizzatore.ferma(ctx) }) { Text("Ferma") }

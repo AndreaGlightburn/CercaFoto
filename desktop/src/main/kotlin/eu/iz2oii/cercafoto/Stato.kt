@@ -17,6 +17,9 @@ import java.io.File
 /** Stato dell'app (equivalente del ViewModel Android) */
 @OptIn(FlowPreview::class)
 object Stato {
+    /** stima del tempo che manca alla fine della fase di indicizzazione in corso */
+    val stimatore = Stimatore()
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val foto = MutableStateFlow<List<FotoIdx>>(emptyList())

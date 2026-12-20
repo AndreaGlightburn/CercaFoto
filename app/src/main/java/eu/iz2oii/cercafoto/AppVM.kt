@@ -21,7 +21,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class Avanzamento(val attivo: Boolean, val fase: String, val fatte: Int, val totale: Int, val prima: Int = 0)
+data class Avanzamento(val attivo: Boolean, val fase: String, val fatte: Int, val totale: Int, val prima: Int = 0, val restanteMs: Long? = null)
 
 enum class TipoOp { COPIA, SPOSTA, CESTINO, ELIMINA }
 
@@ -105,6 +105,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     private var ultimoRicarico = 0
 
+    private val stimatore = Stimatore()
+
     init {
         ricarica()
         viewModelScope.launch {
@@ -115,7 +117,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 val fatte = w?.progress?.getInt("fatte", 0) ?: 0
                 val tot = w?.progress?.getInt("totale", 0) ?: 0
                 val prima = avanzamento.value
-                avanzamento.value = Avanzamento(attivo, fase, fatte, tot, w?.progress?.getInt("prima", 0) ?: 0)
+                avanzamento.value = Avanzamento(attivo, fase, fatte, tot, w?.progress?.getInt("prima", 0) ?: 0,
+                    if (attivo) stimatore.aggiorna(fase, fatte, tot) else null)
                 // aggiorna i risultati man mano e alla fine
                 if (fase != prima.fase) ultimoRicarico = 0
                 if ((prima.attivo && !attivo) || fatte - ultimoRicarico >= 100 || (fase != prima.fase && prima.fase.isNotEmpty())) {
@@ -131,7 +134,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(Indicizzatore.NOME_VIDEO).collect { lista ->
                 val w = lista.firstOrNull()
                 val gira = w?.state == WorkInfo.State.RUNNING
-                if (gira) avanzamento.value = Avanzamento(true, w!!.progress.getString("fase") ?: "video", w.progress.getInt("fatte", 0), w.progress.getInt("totale", 0))
+                if (gira) {
+                    val f = w!!.progress.getString("fase") ?: "video"; val n = w.progress.getInt("fatte", 0); val t = w.progress.getInt("totale", 0)
+                    avanzamento.value = Avanzamento(true, f, n, t, 0, stimatore.aggiorna(f, n, t))
+                }
                 else if (giraVa) { avanzamento.value = Avanzamento(false, "", 0, 0); ricarica() }
                 giraVa = gira
                 videoInAttesa.value = Impostazioni.videoInAttesa(app)

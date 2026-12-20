@@ -960,11 +960,16 @@ fun SchermataIndice(finestra: java.awt.Window) {
                             if (av.dettaglio.isNotEmpty()) " — ${av.dettaglio}" else "")
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
-                    av.attivo -> { Text("Lettura delle cartelle…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.fase == "portatile" -> { Text("Salvo l'indice sul disco: ${av.dettaglio}…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    av.attivo -> { Text("Lettura delle cartelle…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     else -> Text("Indice aggiornato. All'avvio l'app controlla le foto nuove o modificate." +
                         if (Indicizzatore.ultimoDalIndice > 0) " Nell'ultimo aggiornamento ${Indicizzatore.ultimoDalIndice} foto sono state riprese dall'indice sul disco, senza rianalizzarle." else "")
                 }
+                // tempo che manca alla fine della fase in corso, dalla velocità degli ultimi minuti
+                val resta = remember(av) { if (av.attivo) Stato.stimatore.aggiorna(av.fase, av.fatte, av.totale) else null }
+                if (resta != null) Text("Manca " + Stimatore.testo(resta) + (if (av.fase == "analisi") ". Poi alcune fasi più brevi (ricerca libera, volti, metadati, video)." else ""),
+                    fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                else if (av.attivo && av.totale > 0) Text("Calcolo il tempo che manca…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                     if (av.attivo) OutlinedButton({ Stato.ferma() }) { Text("Ferma") } else Button({ Stato.indicizza() }) { Text("Aggiorna indice") }
                 }

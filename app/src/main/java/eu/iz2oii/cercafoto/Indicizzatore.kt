@@ -158,7 +158,8 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         }
 
         /** Visita ricorsiva di una cartella scelta col selettore. Ritorna null se non è accessibile (unità scollegata). */
-        fun leggiCartella(ctx: Context, tree: String, video: MutableList<MediaFoto>? = null, indici: MutableList<Uri>? = null): List<MediaFoto>? = runCatching {
+        fun leggiCartella(ctx: Context, tree: String, video: MutableList<MediaFoto>? = null, indici: MutableList<Uri>? = null,
+                          avanza: ((Int) -> Unit)? = null): List<MediaFoto>? = runCatching {
             val treeUri = Uri.parse(tree)
             val out = ArrayList<MediaFoto>()
             val coda = ArrayDeque<Pair<String, String>>()
@@ -173,6 +174,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             while (coda.isNotEmpty() && visitate < 20000) {
                 val (docId, album) = coda.removeFirst()
                 visitate++
+                if (avanza != null && visitate % 20 == 0) avanza(out.size + (video?.size ?: 0))
                 val figli = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
                 val c = ctx.contentResolver.query(figli, proj, null, null, null) ?: error("non accessibile")
                 c.use {
@@ -499,7 +501,10 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         val raggiungibili = HashSet<String>()
         val trovati = HashMap<String, MutableList<Uri>>()
         for (c in cartelle) {
-            leggiCartella(ctx, c, if (Impostazioni.video(ctx)) video else null, trovati.getOrPut(c) { mutableListOf() })?.let { galleria += it; raggiungibili += c }
+            val base = galleria.size
+            leggiCartella(ctx, c, if (Impostazioni.video(ctx)) video else null, trovati.getOrPut(c) { mutableListOf() }) { n ->
+                setProgressAsync(workDataOf("fase" to "lettura", "fatte" to base + n, "totale" to 0))
+            }?.let { galleria += it; raggiungibili += c }
         }
         // indici portatili (scritti dal PC sul disco): le foto già analizzate lì non vengono rianalizzate
         ctx.cacheDir.listFiles()?.filter { it.name.startsWith("indice") }?.forEach { it.delete() }
