@@ -1177,6 +1177,9 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
             OutlinedButton({ dialogoUnisci = true }) { Text("Unisci a…") }
             OutlinedButton({ vm.nascondi(p.id, !p.nascosta) }) { Text(if (p.nascosta) "Mostra" else "Nascondi") }
         }
+        var proposte by remember { mutableStateOf(false) }
+        Button({ proposte = true }, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { Text("Trova altre foto di ${p.nome ?: "questa persona"}") }
+        if (proposte) DialogoProposte(vm, p) { proposte = false }
         var simili by remember(p.id, persone.size) { mutableStateOf<Map<Long, Float>>(emptyMap()) }
         LaunchedEffect(p.id, persone.size) { simili = vm.somiglianze(p.id) }
         var daUnire by remember { mutableStateOf<Persona?>(null) }
@@ -1697,5 +1700,61 @@ private fun CardBatteria() {
                 }) { Text("Impostazioni app") }
             }
         }
+    }
+}
+
+
+/**
+ * Volti non ancora assegnati o in gruppi senza nome che somigliano alla persona: si confermano (✓) o si scartano (✗).
+ * Gli scartati non vengono più proposti né raggruppati con lei.
+ */
+@Composable
+fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
+    var lista by remember { mutableStateOf<List<Db.Proposta>?>(null) }
+    var giro by remember { mutableIntStateOf(0) }
+    var confermate by remember { mutableIntStateOf(0) }
+    LaunchedEffect(giro) { lista = null; lista = vm.proposte(p.id) }
+    var grande by remember { mutableStateOf<Db.Proposta?>(null) }
+    androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
+                    Text("È ${p.nome ?: "questa persona"}?", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                }
+                Text("Volti non ancora assegnati o in gruppi senza nome, dal più somigliante. ✓ la aggiunge, ✗ non la proporrà più. " +
+                    "Tocca un volto per vedere la foto intera.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp, 0.dp))
+                val l = lista
+                when {
+                    l == null -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp)); Text("  Cerco i volti simili…") }
+                    l.isEmpty() -> Text(if (confermate > 0) "Fatto: $confermate foto aggiunte. Nessun'altra proposta." else "Nessun volto abbastanza simile da proporre.", Modifier.padding(16.dp))
+                    else -> {
+                        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${l.size} proposte" + if (confermate > 0) " · $confermate aggiunte" else "", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
+                            TextButton({ vm.confermaProposte(l.map { it.voltoId }, p.id); confermate += l.size; giro++ }) { Text("Tutte ✓") }
+                            TextButton({ giro++ }) { Text("Aggiorna") }
+                        }
+                        LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+                            items(l, key = { it.voltoId }) { x ->
+                                Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(Modifier.clickable { grande = x }) { VoltoMini(x.voltoId, x.uri, x.l, x.t, x.r, x.b, 84.dp) }
+                                    Text("${(x.sim * 100).toInt()}%" + if (x.gruppo == 0L) " · libero" else "", style = MaterialTheme.typography.bodySmall)
+                                    Row {
+                                        IconButton({ vm.confermaProposte(listOf(x.voltoId), p.id); confermate++; lista = l - x }) { Text("✓", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
+                                        IconButton({ vm.rifiutaProposta(x.voltoId, p.id); lista = l - x }) { Text("✗", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    grande?.let { x ->
+        AlertDialog(onDismissRequest = { grande = null },
+            text = { coil.compose.AsyncImage(x.uri, null, Modifier.fillMaxWidth().heightIn(max = 480.dp), contentScale = ContentScale.Fit) },
+            confirmButton = { TextButton({ vm.confermaProposte(listOf(x.voltoId), p.id); confermate++; lista = lista?.minus(x); grande = null }) { Text("✓ È lei/lui") } },
+            dismissButton = { TextButton({ vm.rifiutaProposta(x.voltoId, p.id); lista = lista?.minus(x); grande = null }) { Text("✗ No") } })
     }
 }

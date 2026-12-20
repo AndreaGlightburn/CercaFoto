@@ -42,13 +42,13 @@ object Raggruppa {
         db.rawQuery("SELECT id FROM persona WHERE nome IS NOT NULL AND nome <> ''", null).use { c ->
             while (c.moveToNext()) nominate += c.getLong(0)
         }
-        db.beginTransaction()
-        try {
-            val lista = if (nominate.isEmpty()) "-999" else nominate.joinToString(",")
-            db.execSQL("DELETE FROM persona WHERE id NOT IN ($lista)")
-            db.execSQL("UPDATE volto SET persona_id = 0 WHERE persona_id > 0 AND persona_id NOT IN ($lista)")
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        // tutto si calcola in memoria e si scrive in un'unica transazione alla fine: se Android chiude l'app a metà
+        // i gruppi senza nome restano quelli di prima (prima venivano cancellati subito e si perdevano)
+        val lista = if (nominate.isEmpty()) "-999" else nominate.joinToString(",")
+        // volti che hai indicato come «non è questa persona»
+        val rifiuti = HashSet<Long>()
+        db.rawQuery("SELECT volto_id, persona_id FROM rifiuto", null).use { c -> while (c.moveToNext()) rifiuti += c.getLong(0) * 1_000_003L + c.getLong(1) }
+        fun rifiutato(v: Volto, g: Gruppo) = g.personaId > 0 && (v.id * 1_000_003L + g.personaId) in rifiuti
 
         val gruppi = ArrayList<Gruppo>()
         val perPersona = HashMap<Long, Gruppo>()
@@ -57,7 +57,7 @@ object Raggruppa {
             while (c.moveToNext()) {
                 val v = Volto(c.getLong(0), c.getLong(1), c.getFloat(2), c.getBlob(3).toFloats())
                 val p = c.getLong(4)
-                if (p > 0) {
+                if (p > 0 && p in nominate) {
                     val g = perPersona.getOrPut(p) { Gruppo(p, v.emb.size).also { gruppi += it } }
                     v.gruppo = gruppi.indexOf(g)
                     g.aggiungi(v)
@@ -77,7 +77,7 @@ object Raggruppa {
             var best = -1; var bestSim = soglia
             for ((i, g) in gruppi.withIndex()) {
                 val s = dot(v.emb, g.centro)
-                if (s >= bestSim) { bestSim = s; best = i }
+                if (s >= bestSim && !rifiutato(v, g)) { bestSim = s; best = i }
             }
             if (best >= 0) { v.gruppo = best; gruppi[best].aggiungi(v) }
             else { val g = Gruppo(0, v.emb.size); gruppi += g; v.gruppo = gruppi.size - 1; g.aggiungi(v) }
@@ -87,7 +87,7 @@ object Raggruppa {
         for (v in liberi) {
             var best = v.gruppo; var bestSim = dot(v.emb, gruppi[v.gruppo].centro)
             for ((i, g) in gruppi.withIndex()) {
-                if (g.membri.size < 2 || i == v.gruppo) continue
+                if (g.membri.size < 2 || i == v.gruppo || rifiutato(v, g)) continue
                 val s = dot(v.emb, g.centro)
                 if (s > bestSim + 0.02f && s >= soglia) { bestSim = s; best = i }
             }
@@ -97,6 +97,8 @@ object Raggruppa {
         // Scrittura
         db.beginTransaction()
         try {
+            db.execSQL("DELETE FROM persona WHERE id NOT IN ($lista)")
+            db.execSQL("UPDATE volto SET persona_id = 0 WHERE persona_id > 0 AND persona_id NOT IN ($lista)")
             val membri = HashMap<Int, MutableList<Volto>>()
             for (g in gruppi) for (v in g.membri) membri.getOrPut(v.gruppo) { mutableListOf() }.add(v)
             val upd = db.compileStatement("UPDATE volto SET persona_id = ? WHERE id = ?")

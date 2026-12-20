@@ -87,7 +87,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 10) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 11) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -122,7 +122,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 10)
+        onUpgrade(db, 1, 11)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -165,6 +165,10 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             for (col in listOf("eta_min REAL", "eta_max REAL", "capo TEXT")) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN $col") }
             runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN data_exif INTEGER DEFAULT 0") }
             runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
+        }
+        if (o < 11) {
+            // volti indicati come «non è questa persona»: non vengono più proposti né raggruppati con lei
+            db.execSQL("CREATE TABLE IF NOT EXISTS rifiuto(volto_id INTEGER, persona_id INTEGER, PRIMARY KEY(volto_id, persona_id))")
         }
         if (o < 10) {
             // sesso indicato a mano per volto e per persona
@@ -595,6 +599,54 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.beginTransaction()
         try {
             db.update("volto", ContentValues().apply { put("persona_id", personaId) }, "id=?", arrayOf(voltoId.toString()))
+            ricontaInterno(db)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    class Proposta(val voltoId: Long, val fotoId: Long, val uri: Uri, val l: Float, val t: Float, val r: Float, val b: Float, val sim: Float, val gruppo: Long)
+
+    /**
+     * Volti che potrebbero essere di [personaId]: non ancora assegnati o in gruppi senza nome, mai rifiutati per lei,
+     * ordinati per somiglianza al centro della persona.
+     */
+    fun proposte(personaId: Long, minimo: Float, massimo: Int = 80): List<Proposta> {
+        val centro = centri()[personaId] ?: return emptyList()
+        val nominate = HashSet<Long>()
+        readableDatabase.rawQuery("SELECT id FROM persona WHERE nome IS NOT NULL AND nome <> ''", null).use { c -> while (c.moveToNext()) nominate += c.getLong(0) }
+        val rifiutati = HashSet<Long>()
+        readableDatabase.rawQuery("SELECT volto_id FROM rifiuto WHERE persona_id = ?", arrayOf(personaId.toString())).use { c -> while (c.moveToNext()) rifiutati += c.getLong(0) }
+        val migliori = java.util.PriorityQueue<Pair<Float, Long>>(compareBy { it.first })
+        readableDatabase.rawQuery("SELECT id, emb, persona_id FROM volto WHERE emb IS NOT NULL AND persona_id >= 0 AND persona_id <> ?", arrayOf(personaId.toString())).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0); val p = c.getLong(2)
+                if (p in nominate || id in rifiutati) continue
+                val s = dot(centro, c.getBlob(1).toFloats())
+                if (s < minimo) continue
+                migliori.add(s to id); if (migliori.size > massimo) migliori.poll()
+            }
+        }
+        if (migliori.isEmpty()) return emptyList()
+        val sim = migliori.associate { it.second to it.first }
+        val out = ArrayList<Proposta>()
+        readableDatabase.rawQuery("SELECT v.id, v.foto_id, f.uri, v.l, v.t, v.r, v.b, v.persona_id FROM volto v JOIN foto f ON f.id = v.foto_id WHERE v.id IN (${sim.keys.joinToString(",")})", null).use { c ->
+            while (c.moveToNext()) out += Proposta(c.getLong(0), c.getLong(1), uriDi(c.getLong(1), c.getString(2)),
+                c.getFloat(3), c.getFloat(4), c.getFloat(5), c.getFloat(6), sim[c.getLong(0)] ?: 0f, c.getLong(7))
+        }
+        return out.sortedByDescending { it.sim }
+    }
+
+    fun rifiuta(voltoId: Long, personaId: Long) {
+        writableDatabase.execSQL("INSERT OR IGNORE INTO rifiuto(volto_id, persona_id) VALUES (?, ?)", arrayOf(voltoId, personaId))
+    }
+
+    /** Conferma più volti in una persona con una sola transazione */
+    fun assegnaVolti(volti: List<Long>, personaId: Long) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val st = db.compileStatement("UPDATE volto SET persona_id = ? WHERE id = ?")
+            for (v in volti) { st.bindLong(1, personaId); st.bindLong(2, v); st.executeUpdateDelete() }
             ricontaInterno(db)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
