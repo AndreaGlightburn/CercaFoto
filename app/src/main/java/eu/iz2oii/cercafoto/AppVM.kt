@@ -271,8 +271,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         db.nuovaPersonaDaVolto(voltoId, nome); messaggio.value = "Creata la persona «${nome.trim()}»"
     }
 
-    suspend fun proposte(personaId: Long): List<Db.Proposta> = withContext(Dispatchers.IO) {
-        runCatching { db.proposte(personaId, (Impostazioni.soglia(getApplication()) - 0.12f).coerceAtLeast(0.3f)) }.getOrDefault(emptyList())
+    /** [ampiezza] 0 = solo volti molto simili … 1 = ricerca larga (più proposte, più errori) */
+    suspend fun proposte(personaId: Long, ampiezza: Float = 0.3f, massimo: Int = 80, conScartati: Boolean = false): List<Db.Proposta> = withContext(Dispatchers.IO) {
+        val alto = Impostazioni.soglia(getApplication()); val basso = 0.2f
+        runCatching { db.proposte(personaId, alto - (alto - basso) * ampiezza, massimo, conScartati) }.getOrDefault(emptyList())
     }
     fun confermaProposte(volti: List<Long>, personaId: Long) = op { db.assegnaVolti(volti, personaId) }
     fun spostaProposte(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = op {

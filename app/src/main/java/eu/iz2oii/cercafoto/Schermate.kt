@@ -1721,7 +1721,11 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
     var sel by remember { mutableStateOf(setOf<Long>()) }
     var scegli by remember { mutableStateOf(false) }
     var nuova by remember { mutableStateOf(false) }
-    LaunchedEffect(giro) { lista = null; sel = emptySet(); lista = vm.proposte(p.id) }
+    // allargamento progressivo: più ampiezza = volti meno simili; «anche scartati» ripropone quelli esclusi in passato
+    var ampiezza by remember { mutableFloatStateOf(0.3f) }
+    var massimo by remember { mutableIntStateOf(80) }
+    var conScartati by remember { mutableStateOf(false) }
+    LaunchedEffect(giro, massimo, conScartati) { lista = null; sel = emptySet(); lista = vm.proposte(p.id, ampiezza, massimo, conScartati) }
     var grande by remember { mutableStateOf<Db.Proposta?>(null) }
     fun togli(ids: Set<Long>) { lista = lista?.filter { it.voltoId !in ids }; sel = sel - ids }
     androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
@@ -1740,15 +1744,26 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
                     TextButton({ nuova = true }) { Text("Nuova…") }
                     Button({ scegli = true }) { Text("Sposta in…") }
                 }
+                if (sel.isEmpty()) Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text("Ampiezza della ricerca: " + when { ampiezza < 0.25f -> "solo molto simili"; ampiezza < 0.55f -> "normale"; ampiezza < 0.8f -> "larga"; else -> "molto larga (più errori)" },
+                        style = MaterialTheme.typography.labelMedium)
+                    Slider(ampiezza, { ampiezza = it }, onValueChangeFinished = { giro++ }, steps = 9)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(conScartati, { conScartati = it })
+                        Text("Riproponi anche i volti scartati o tolti dai gruppi", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 val l = lista
                 when {
                     l == null -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp)); Text("  Cerco i volti simili…") }
-                    l.isEmpty() -> Text(if (confermate > 0) "Fatto: $confermate foto aggiunte. Nessun'altra proposta." else "Nessun volto abbastanza simile da proporre.", Modifier.padding(16.dp))
+                    l.isEmpty() -> Text((if (confermate > 0) "Fatto: $confermate foto aggiunte. Nessun'altra proposta." else "Nessun volto abbastanza simile da proporre.") +
+                        if (ampiezza < 0.95f) " Prova ad allargare la ricerca." else "", Modifier.padding(16.dp))
                     else -> {
                         if (sel.isEmpty()) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("${l.size} proposte" + if (confermate > 0) " · $confermate aggiunte" else "", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
                             TextButton({ vm.confermaProposte(l.map { it.voltoId }, p.id); confermate += l.size; giro++ }) { Text("Tutte ✓") }
                             TextButton({ giro++ }) { Text("Aggiorna") }
+                            if (l.size >= massimo) TextButton({ massimo += 80 }) { Text("Altre 80") }
                         }
                         LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
                             items(l, key = { it.voltoId }) { x ->
@@ -1762,7 +1777,8 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
                                             Icon(Icons.Default.CheckCircle, null, tint = Color.White)
                                         }
                                     }
-                                    Text("${(x.sim * 100).toInt()}%" + if (x.gruppo == 0L) " · libero" else "", style = MaterialTheme.typography.bodySmall)
+                                    Text("${(x.sim * 100).toInt()}%" + (if (x.scartato) " · scartato" else if (x.gruppo == 0L) " · libero" else ""),
+                                        style = MaterialTheme.typography.bodySmall, color = if (x.scartato) MaterialTheme.colorScheme.error else Color.Unspecified)
                                     if (sel.isEmpty()) Row {
                                         IconButton({ vm.confermaProposte(listOf(x.voltoId), p.id); confermate++; togli(setOf(x.voltoId)) }) { Text("✓", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
                                         IconButton({ vm.rifiutaProposta(x.voltoId, p.id); togli(setOf(x.voltoId)) }) { Text("✗", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) }

@@ -604,23 +604,26 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         } finally { db.endTransaction() }
     }
 
-    class Proposta(val voltoId: Long, val fotoId: Long, val uri: Uri, val l: Float, val t: Float, val r: Float, val b: Float, val sim: Float, val gruppo: Long)
+    class Proposta(val voltoId: Long, val fotoId: Long, val uri: Uri, val l: Float, val t: Float, val r: Float, val b: Float, val sim: Float, val gruppo: Long,
+                   val scartato: Boolean = false)
 
     /**
      * Volti che potrebbero essere di [personaId]: non ancora assegnati o in gruppi senza nome, mai rifiutati per lei,
      * ordinati per somiglianza al centro della persona.
      */
-    fun proposte(personaId: Long, minimo: Float, massimo: Int = 80): List<Proposta> {
+    fun proposte(personaId: Long, minimo: Float, massimo: Int = 80, conScartati: Boolean = false): List<Proposta> {
         val centro = centri()[personaId] ?: return emptyList()
         val nominate = HashSet<Long>()
         readableDatabase.rawQuery("SELECT id FROM persona WHERE nome IS NOT NULL AND nome <> ''", null).use { c -> while (c.moveToNext()) nominate += c.getLong(0) }
         val rifiutati = HashSet<Long>()
         readableDatabase.rawQuery("SELECT volto_id FROM rifiuto WHERE persona_id = ?", arrayOf(personaId.toString())).use { c -> while (c.moveToNext()) rifiutati += c.getLong(0) }
         val migliori = java.util.PriorityQueue<Pair<Float, Long>>(compareBy { it.first })
-        readableDatabase.rawQuery("SELECT id, emb, persona_id FROM volto WHERE emb IS NOT NULL AND persona_id >= 0 AND persona_id <> ?", arrayOf(personaId.toString())).use { c ->
+        // con [conScartati] tornano anche i volti scartati per lei (✗) e quelli tolti da ogni gruppo
+        val minP = if (conScartati) ESCLUSO else 0L
+        readableDatabase.rawQuery("SELECT id, emb, persona_id FROM volto WHERE emb IS NOT NULL AND persona_id >= ? AND persona_id <> ?", arrayOf(minP.toString(), personaId.toString())).use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0); val p = c.getLong(2)
-                if (p in nominate || id in rifiutati) continue
+                if (p in nominate || (!conScartati && id in rifiutati)) continue
                 val s = dot(centro, c.getBlob(1).toFloats())
                 if (s < minimo) continue
                 migliori.add(s to id); if (migliori.size > massimo) migliori.poll()
@@ -631,7 +634,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         val out = ArrayList<Proposta>()
         readableDatabase.rawQuery("SELECT v.id, v.foto_id, f.uri, v.l, v.t, v.r, v.b, v.persona_id FROM volto v JOIN foto f ON f.id = v.foto_id WHERE v.id IN (${sim.keys.joinToString(",")})", null).use { c ->
             while (c.moveToNext()) out += Proposta(c.getLong(0), c.getLong(1), uriDi(c.getLong(1), c.getString(2)),
-                c.getFloat(3), c.getFloat(4), c.getFloat(5), c.getFloat(6), sim[c.getLong(0)] ?: 0f, c.getLong(7))
+                c.getFloat(3), c.getFloat(4), c.getFloat(5), c.getFloat(6), sim[c.getLong(0)] ?: 0f, c.getLong(7),
+                c.getLong(0) in rifiutati || c.getLong(7) == ESCLUSO)
         }
         return out.sortedByDescending { it.sim }
     }
@@ -646,7 +650,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.beginTransaction()
         try {
             val st = db.compileStatement("UPDATE volto SET persona_id = ? WHERE id = ?")
-            for (v in volti) { st.bindLong(1, personaId); st.bindLong(2, v); st.executeUpdateDelete() }
+            val rip = db.compileStatement("DELETE FROM rifiuto WHERE volto_id = ? AND persona_id = ?")
+            for (v in volti) {
+                st.bindLong(1, personaId); st.bindLong(2, v); st.executeUpdateDelete()
+                rip.bindLong(1, v); rip.bindLong(2, personaId); rip.executeUpdateDelete()   // ripensamento su uno scartato
+            }
             ricontaInterno(db)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
