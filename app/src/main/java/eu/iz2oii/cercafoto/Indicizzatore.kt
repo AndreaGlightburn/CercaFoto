@@ -341,7 +341,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             v.id !in presenti && if (v.cartella == null) (v.volume == null || v.volume in montati) else (v.cartella in raggiungibili || v.cartella !in cartelle)
         }.map { it.id }
         db.rimuoviVideo(tolti)
-        val tutti = video.filter { noti[it.id]?.modificata != it.modificata }.sortedByDescending { it.data }
+        val tutti = video.filter { noti[it.id]?.modificata != it.modificata && videoVero(it.nome, "video/", it.dimensione) }.sortedByDescending { it.data }
         // video già analizzati dall'altro dispositivo: si estraggono solo le immagini dei momenti, subito (niente analisi)
         var importati = 0
         val daFare = tutti.filter { m ->
@@ -520,7 +520,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             val video = ArrayList(leggiVideo(ctx))
             val ragg = HashSet<String>()
             val trov = HashMap<String, MutableList<Uri>>()
-            for (c in Impostazioni.cartelle(ctx)) if (leggiCartella(ctx, c, video, trov.getOrPut(c) { mutableListOf() }) != null) ragg += c
+            for (c in Impostazioni.cartelle(ctx)) if (leggiCartellaSalvata(ctx, c, video, trov.getOrPut(c) { mutableListOf() }, rileggi = false) != null) ragg += c
             val ip = IndiciPigri(db, trov)
             val fatto = try { fasevideo(db, video, ragg, soloInCarica = false, ip) } finally { ip.chiudi() }
             if (fatto && !isStopped) {
@@ -551,7 +551,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             if (isStopped) return@withContext Result.success()
             setProgress(workDataOf("fase" to "volti", "fatte" to 0, "totale" to 0))
             runCatching { nm.notify(NOTIFICA, notifica("Raggruppo i volti…", 0, 0)) }
-            Raggruppa.esegui(ctx)
+            Raggruppa.esegui(ctx, completo = true)
             return@withContext Result.success()
         }
 

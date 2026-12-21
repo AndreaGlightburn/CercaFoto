@@ -83,7 +83,9 @@ fun App(vm: AppVM = viewModel()) {
         }
         richiesta.launch(p)
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.inSecondoPiano() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.inPrimoPiano()
         permesso = haPermessoFoto(ctx)
         vm.aggiornaUnita()
         if (permesso) Indicizzatore.avvia(ctx)

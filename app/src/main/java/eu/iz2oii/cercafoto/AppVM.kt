@@ -149,7 +149,21 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private var ricaricaAncora = false
 
     /** Un solo caricamento alla volta (più elenchi completi insieme esaurivano la memoria); le richieste intanto arrivate ne fanno uno solo dopo */
+    // con l'app in secondo piano l'elenco completo delle foto (centinaia di MB con molte foto) si libera
+    // per lasciare la memoria all'analisi, e non si ricarica finché non torni nell'app
+    private var inPrimo = true
+    private var daRicaricare = false
+    fun inSecondoPiano() {
+        inPrimo = false
+        if (foto.value.size > 20_000) { foto.value = emptyList(); daRicaricare = true }
+    }
+    fun inPrimoPiano() {
+        inPrimo = true
+        if (daRicaricare) { daRicaricare = false; ricarica() }
+    }
+
     fun ricarica() {
+        if (!inPrimo) { daRicaricare = true; return }
         if (ricaricaInCorso) { ricaricaAncora = true; return }
         ricaricaInCorso = true
         viewModelScope.launch {
@@ -388,7 +402,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (ricalcolo.value) return
         ricalcolo.value = true
         viewModelScope.launch {
-            withContext(Dispatchers.Default) { Raggruppa.esegui(getApplication()) }
+            withContext(Dispatchers.Default) { Raggruppa.esegui(getApplication(), completo = true) }
             ricalcolo.value = false
             ricarica()
         }
