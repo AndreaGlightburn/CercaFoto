@@ -45,6 +45,7 @@ object Portatile {
         }
         fun foto(rel: String, s: Long) = cerca(rel) { p, r -> p.foto(r, s) } as FotoP?
         fun video(rel: String, s: Long) = cerca(rel) { p, r -> p.video(r, s) } as IndicePortatile.VideoP?
+        fun fotoPerImpronta(i: Long): FotoP? { for ((_, p) in lista) p.fotoPerImpronta(i)?.let { return it }; return null }
     }
 
     /** Legge gli indici trovati durante la visita della cartella; ignora quelli scritti da questo telefono */
