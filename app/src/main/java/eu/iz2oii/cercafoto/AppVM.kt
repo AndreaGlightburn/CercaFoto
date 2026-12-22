@@ -289,7 +289,19 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     suspend fun proposte(personaId: Long, ampiezza: Float = 0.3f, massimo: Int = 80, conScartati: Boolean = false): List<Db.Proposta> = withContext(Dispatchers.IO) {
         // 0 = molto stretto (più severo della soglia dei gruppi), 1 = molto largo
         val alto = (Impostazioni.soglia(getApplication()) + 0.1f).coerceAtMost(0.9f); val basso = 0.2f
-        runCatching { db.proposte(personaId, alto - (alto - basso) * ampiezza, massimo, conScartati) }.getOrDefault(emptyList())
+        val l = runCatching { db.proposte(personaId, alto - (alto - basso) * ampiezza, massimo, conScartati) }.getOrDefault(emptyList())
+        // prima le foto che si possono vedere ora (unità collegate o memoria del telefono)
+        val collegate = Unita.uuidCollegati(getApplication())
+        val ctx = getApplication<Application>()
+        for (x in l) {
+            val s = x.uri.toString()
+            if (s.startsWith("content://com.android.externalstorage.documents/tree/")) {
+                val vol = Uri.decode(s.substringAfter("/tree/").substringBefore('/')).substringBefore(':')
+                x.raggiungibile = vol in collegate || vol == "primary" ||
+                    java.io.File(java.io.File(ctx.filesDir, "volti"), "${x.voltoId}.jpg").exists()
+            }
+        }
+        l.sortedWith(compareByDescending<Db.Proposta> { it.raggiungibile }.thenByDescending { it.sim })
     }
     val totaleProposte get() = db.totaleProposte
     /** foto di una persona lette dal database: per la sua scheda quando l'elenco completo non è (ancora) in memoria */

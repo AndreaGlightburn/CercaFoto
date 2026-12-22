@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -873,7 +874,24 @@ fun DialogoEtichette(f: FotoIdx, chiudi: () -> Unit, salva: (List<String>, Set<S
 
 private object CacheVolti { val lru = LruCache<Long, ImageBitmap>(300) }
 
-private fun caricaVolto(ctx: Context, uri: Uri, pl: Float, pt: Float, pr: Float, pb: Float): ImageBitmap? {
+/**
+ * Miniatura del volto: prima dall'archivio dell'app (resta visibile anche con il disco scollegato), altrimenti
+ * ritagliata dalla foto e salvata nell'archivio (piccolo JPEG, solo per i volti già mostrati almeno una volta).
+ */
+private fun caricaVolto(ctx: Context, voltoId: Long, uri: Uri, pl: Float, pt: Float, pr: Float, pb: Float): ImageBitmap? {
+    val f = java.io.File(java.io.File(ctx.filesDir, "volti").apply { mkdirs() }, "$voltoId.jpg")
+    if (voltoId > 0 && f.exists()) android.graphics.BitmapFactory.decodeFile(f.path)?.let { return it.asImageBitmap() }
+    val img = ritagliaVolto(ctx, uri, pl, pt, pr, pb) ?: return null
+    if (voltoId > 0) runCatching {
+        val b = img.asAndroidBitmap()
+        val piccolo = Bitmap.createScaledBitmap(b, 120, 120 * b.height / b.width, true)
+        f.outputStream().use { piccolo.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        if (piccolo !== b) piccolo.recycle()
+    }
+    return img
+}
+
+private fun ritagliaVolto(ctx: Context, uri: Uri, pl: Float, pt: Float, pr: Float, pb: Float): ImageBitmap? {
     val bw = max(pr - pl, 0.02f)
     val lato = (240f / bw).toInt().coerceIn(240, 2048)
     val bmp = caricaBitmap(ctx, uri, lato)
@@ -895,7 +913,7 @@ fun VoltoMini(voltoId: Long, uri: Uri, l: Float, t: Float, r: Float, b: Float, d
     var img by remember(voltoId) { mutableStateOf(CacheVolti.lru.get(voltoId)) }
     LaunchedEffect(voltoId) {
         if (img == null && voltoId > 0) {
-            img = withContext(Dispatchers.IO) { runCatching { caricaVolto(ctx, uri, l, t, r, b) }.getOrNull() }
+            img = withContext(Dispatchers.IO) { runCatching { caricaVolto(ctx, voltoId, uri, l, t, r, b) }.getOrNull() }
             img?.let { CacheVolti.lru.put(voltoId, it) }
         }
     }
@@ -1796,6 +1814,7 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
                                     }
                                     Text("${(x.sim * 100).toInt()}%" + (if (x.scartato) " · scartato" else if (x.gruppo == 0L) " · libero" else ""),
                                         style = MaterialTheme.typography.bodySmall, color = if (x.scartato) MaterialTheme.colorScheme.error else Color.Unspecified)
+                                    if (!x.raggiungibile) Text("disco scollegato", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
                                     if (sel.isEmpty()) Row {
                                         IconButton({ vm.confermaProposte(listOf(x.voltoId), p.id); confermate++; togli(setOf(x.voltoId)) }) { Text("✓", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
                                         IconButton({ vm.rifiutaProposta(x.voltoId, p.id); togli(setOf(x.voltoId)) }) { Text("✗", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) }

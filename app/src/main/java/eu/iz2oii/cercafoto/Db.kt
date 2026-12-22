@@ -649,7 +649,10 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
     }
 
     class Proposta(val voltoId: Long, val fotoId: Long, val uri: Uri, val l: Float, val t: Float, val r: Float, val b: Float, val sim: Float, val gruppo: Long,
-                   val scartato: Boolean = false)
+                   val scartato: Boolean = false) {
+        /** false = la foto sta su un'unità esterna non collegata ora (la miniatura c'è solo se già vista) */
+        var raggiungibile = true
+    }
 
     /**
      * Volti che potrebbero essere di [personaId]: non ancora assegnati o in gruppi senza nome, mai rifiutati per lei,
