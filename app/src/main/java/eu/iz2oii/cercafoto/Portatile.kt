@@ -155,14 +155,15 @@ object Portatile {
                 }
             }
             val foto = ArrayList<FotoP>()
-            r.rawQuery("SELECT id, uri, data, etichette, colori, testo, sorriso, manuali, rimosse FROM foto WHERE cartella = ? AND video_id = 0", arrayOf(tree)).use { c ->
+            r.rawQuery("SELECT id, uri, data, etichette, colori, testo, sorriso, manuali, rimosse, IFNULL(impronta, 0) FROM foto WHERE cartella = ? AND video_id = 0 AND IFNULL(copia_di, 0) = 0", arrayOf(tree)).use { c ->
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
                     val s = dimensioni[id] ?: continue
                     val rel = c.getString(1)?.let { relativo(tree, Uri.parse(it)) } ?: continue
                     foto += FotoP(rel, s, c.getLong(2), Db.decodifica(c.getString(3)), Db.decodifica(c.getString(4)), c.getString(5), c.getFloat(6),
                         volti[id] ?: emptyList(), null,
-                        c.getString(7)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(), c.getString(8)?.split(';')?.filter { it.isNotBlank() } ?: emptyList())
+                        c.getString(7)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(), c.getString(8)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(),
+                        c.getLong(9))
                 }
             }
             // prima su un file temporaneo (niente copia intera in memoria), poi sul disco

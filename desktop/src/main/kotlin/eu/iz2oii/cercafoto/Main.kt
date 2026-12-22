@@ -956,14 +956,15 @@ fun SchermataIndice(finestra: java.awt.Window) {
                 when {
                     av.attivo && av.fase == "volti" -> { Text("Raggruppo i volti…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.totale > 0 -> {
-                        Text(when (av.fase) { "volti_hd" -> "Rianalisi volti in alta risoluzione: "; "clip" -> "Preparo la ricerca libera e gli oggetti: "; "video" -> "Analisi video: "; "zone" -> "Calcolo i dettagli (zone) delle foto: "; "metadati" -> "Leggo i metadati (fotocamera, posizione, data di scatto): "; "attributi" -> "Ricalcolo età e abiti delle persone: "; else -> "Analisi foto: " } + "${av.fatte} di ${av.totale}" +
+                        Text(when (av.fase) { "volti_hd" -> "Rianalisi volti in alta risoluzione: "; "clip" -> "Preparo la ricerca libera e gli oggetti: "; "video" -> "Analisi video: "; "zone" -> "Calcolo i dettagli (zone) delle foto: "; "metadati" -> "Leggo i metadati (fotocamera, posizione, data di scatto): "; "attributi" -> "Ricalcolo età e abiti delle persone: "; "impronte" -> "Calcolo le impronte dei file (per riconoscere le foto spostate): "; else -> "Analisi foto: " } + "${av.fatte} di ${av.totale}" +
                             if (av.dettaglio.isNotEmpty()) " — ${av.dettaglio}" else "")
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
                     av.attivo && av.fase == "portatile" -> { Text("Salvo l'indice sul disco: ${av.dettaglio}…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo -> { Text("Lettura delle cartelle…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     else -> Text("Indice aggiornato. All'avvio l'app controlla le foto nuove o modificate." +
-                        if (Indicizzatore.ultimoDalIndice > 0) " Nell'ultimo aggiornamento ${Indicizzatore.ultimoDalIndice} foto sono state riprese dall'indice sul disco, senza rianalizzarle." else "")
+                        (if (Indicizzatore.ultimoDalIndice > 0) " Nell'ultimo aggiornamento ${Indicizzatore.ultimoDalIndice} foto sono state riprese dall'indice sul disco, senza rianalizzarle." else "") +
+                        (if (Indicizzatore.ultimeRitrovate > 0) " ${Indicizzatore.ultimeRitrovate} foto spostate o copiate sono state riconosciute e non rianalizzate." else ""))
                 }
                 // tempo che manca alla fine della fase in corso, dalla velocità degli ultimi minuti
                 val resta = remember(av) { if (av.attivo) Stato.stimatore.aggiorna(av.fase, av.fatte, av.totale) else null }

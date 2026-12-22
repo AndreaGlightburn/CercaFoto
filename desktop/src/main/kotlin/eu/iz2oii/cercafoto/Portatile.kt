@@ -41,7 +41,7 @@ object Portatile {
         return s
     }
 
-    private class Riga(val id: Long, val rel: String, val s: Long, val d: Long, val et: String?, val col: String?, val clip: ByteArray?, val man: String?, val rim: String?, val sorriso: Float, val tempo: Long)
+    private class Riga(val id: Long, val rel: String, val s: Long, val d: Long, val et: String?, val col: String?, val clip: ByteArray?, val man: String?, val rim: String?, val sorriso: Float, val tempo: Long, val imp: Long = 0L)
 
     /** Scrive l'indice nella radice della cartella; ritorna il numero di foto e video scritti */
     fun scrivi(cartella: String): Int {
@@ -59,11 +59,11 @@ object Portatile {
                 uid, p == Db.ESCLUSO, man)
         }
         fun fotoP(x: Riga) = FotoP(x.rel, x.s, x.d, Db.decodifica(x.et), Db.decodifica(x.col), null, x.sorriso, volti[x.id] ?: emptyList(),
-            x.clip?.takeIf { it.isNotEmpty() }?.toFloats(), x.man?.split(';')?.filter { it.isNotBlank() } ?: emptyList(), x.rim?.split(';')?.filter { it.isNotBlank() } ?: emptyList())
+            x.clip?.takeIf { it.isNotEmpty() }?.toFloats(), x.man?.split(';')?.filter { it.isNotBlank() } ?: emptyList(), x.rim?.split(';')?.filter { it.isNotBlank() } ?: emptyList(), x.imp)
         val righe = ArrayList<Riga>()
-        Db.q("SELECT id, percorso, dimensione, data, etichette, colori, clip, manuali, rimosse, sorriso, tempo FROM foto WHERE cartella = ? AND video_id = 0", cartella) { r ->
+        Db.q("SELECT id, percorso, dimensione, data, etichette, colori, clip, manuali, rimosse, sorriso, tempo, IFNULL(impronta, 0) FROM foto WHERE cartella = ? AND video_id = 0", cartella) { r ->
             val rel = relativo(radice, r.getString(2)) ?: return@q
-            righe += Riga(r.getLong(1), rel, r.getLong(3), r.getLong(4), r.getString(5), r.getString(6), r.getBytes(7), r.getString(8), r.getString(9), r.getFloat(10), 0)
+            righe += Riga(r.getLong(1), rel, r.getLong(3), r.getLong(4), r.getString(5), r.getString(6), r.getBytes(7), r.getString(8), r.getString(9), r.getFloat(10), 0, r.getLong(12))
         }
         val video = ArrayList<VideoP>()
         val vrighe = ArrayList<Pair<Long, Riga>>()

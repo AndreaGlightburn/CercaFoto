@@ -1524,6 +1524,10 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                         Text("Ricalcolo età e abiti delle persone: ${av.fatte} di ${av.totale}")
                         LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
+                    av.attivo && av.fase == "impronte" -> {
+                        Text("Calcolo le impronte dei file (per riconoscere le foto spostate senza rianalizzarle)… ${av.fatte} di ${av.totale}")
+                        LinearProgressIndicator({ if (av.totale > 0) av.fatte / av.totale.toFloat() else 0f }, Modifier.fillMaxWidth())
+                    }
                     av.attivo && av.fase == "metadati" -> { Text("Leggo i metadati (fotocamera, posizione, data di scatto)… ${av.fatte} di ${av.totale}"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.fase == "portatile" -> { Text("Salvo l'indice sul disco per il PC…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.fase == "video" && av.totale > 0 -> {

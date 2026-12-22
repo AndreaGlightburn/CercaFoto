@@ -29,6 +29,8 @@ object IndicePortatile {
         val persone: List<PersonaP>
         fun foto(rel: String, dimensione: Long): FotoP?
         fun video(rel: String, dimensione: Long): VideoP?
+        /** la stessa foto in un altro percorso (spostata o rinominata), riconosciuta dall'impronta del file */
+        fun fotoPerImpronta(impronta: Long): FotoP? = null
     }
 
     class VoltoP(
@@ -43,6 +45,8 @@ object IndicePortatile {
         val p: String, val s: Long, val d: Long,
         val etichette: Map<String, Int>, val colori: Map<String, Int>, val testo: String?, val sorriso: Float,
         val volti: List<VoltoP>, val clip: FloatArray?, val manuali: List<String>, val rimosse: List<String>,
+        /** impronta del file (dimensione + inizio + fine), 0 = non nota: ritrova la foto anche se spostata o rinominata */
+        val i: Long = 0L,
     )
 
     class MomentoP(val t: Long, val foto: FotoP)
@@ -57,6 +61,8 @@ object IndicePortatile {
         private val videoPerChiave by lazy { video.associateBy { chiave(it.p, it.s) } }
         override fun foto(rel: String, dimensione: Long) = perChiave[chiave(rel, dimensione)]
         override fun video(rel: String, dimensione: Long) = videoPerChiave[chiave(rel, dimensione)]
+        private val perImpronta by lazy { foto.filter { it.i != 0L }.associateBy { it.i } }
+        override fun fotoPerImpronta(impronta: Long) = if (impronta == 0L) null else perImpronta[impronta]
         val nomi by lazy { persone.associateBy { it.uid } }
     }
 
@@ -73,7 +79,10 @@ object IndicePortatile {
                 .put("origine", p.origine).put("dispositivo", p.dispositivo).put("creato", p.creato)
             w.write("H\t\t$h\n")
             for (x in p.persone) w.write("P\t\t" + JSONObject().put("uid", x.uid).put("nome", x.nome).put("nascosta", x.nascosta) + "\n")
-            for (f in p.foto) w.write("F\t${chiave(f.p, f.s)}\t${fotoJ(f)}\n")
+            for (f in p.foto) {
+                w.write("F\t${chiave(f.p, f.s)}\t${fotoJ(f)}\n")
+                if (f.i != 0L) w.write("I\t${f.i}\t${chiave(f.p, f.s)}\n")   // ignorata dalle versioni precedenti
+            }
             for (v in p.video) w.write("V\t${chiave(v.p, v.s)}\t" + JSONObject().put("p", v.p).put("s", v.s).put("d", v.d).put("durata", v.durata)
                 .put("momenti", JSONArray().apply { for (m in v.momenti) put(fotoJ(m.foto).put("t", m.t)) }) + "\n")
         }
@@ -101,6 +110,7 @@ object IndicePortatile {
         override val persone: List<PersonaP>
         private val posFoto = HashMap<String, Long>()
         private val posVideo = HashMap<String, Long>()
+        private val impronte = HashMap<Long, String>()
         private val raf = java.io.RandomAccessFile(file, "r")
 
         init {
@@ -114,7 +124,9 @@ object IndicePortatile {
                 while (true) {
                     val c = ins.read()
                     if (c < 0 || c == '\n'.code) {
-                        if (leggiTutto && riga.size() > 0) {
+                        if (tipo == 'I'.code) {
+                            chiaveB.toString("UTF-8").toLongOrNull()?.let { impronte[it] = riga.toString("UTF-8") }
+                        } else if (leggiTutto && riga.size() > 0) {
                             val j = JSONObject(riga.toString("UTF-8"))
                             if (tipo == 'H'.code) { org = j.optString("origine"); disp = j.optString("dispositivo") }
                             else pers += PersonaP(j.getString("uid"), j.getString("nome"), j.optBoolean("nascosta"))
@@ -125,7 +137,7 @@ object IndicePortatile {
                         continue
                     }
                     pos++
-                    if (tipo == 0) { tipo = c; leggiTutto = c == 'H'.code || c == 'P'.code; continue }
+                    if (tipo == 0) { tipo = c; leggiTutto = c == 'H'.code || c == 'P'.code || c == 'I'.code; continue }
                     if (c == '\t'.code && tab < 2) { tab++; continue }
                     if (tab == 1) chiaveB.write(c) else if (tab == 2 && leggiTutto) riga.write(c)
                 }
@@ -148,6 +160,7 @@ object IndicePortatile {
         }
 
         override fun foto(rel: String, dimensione: Long): FotoP? = posFoto[chiave(rel, dimensione)]?.let { fotoDa(riga(it), conClip) }
+        override fun fotoPerImpronta(impronta: Long): FotoP? = impronte[impronta]?.let { posFoto[it] }?.let { fotoDa(riga(it), conClip) }
         override fun video(rel: String, dimensione: Long): VideoP? = posVideo[chiave(rel, dimensione)]?.let { pos ->
             val v = riga(pos); val mm = v.optJSONArray("momenti")
             VideoP(v.getString("p"), v.getLong("s"), v.optLong("d"), v.optLong("durata"),
@@ -161,6 +174,7 @@ object IndicePortatile {
 
     private fun fotoJ(f: FotoP): JSONObject = JSONObject().apply {
         put("p", f.p); put("s", f.s); put("d", f.d)
+        if (f.i != 0L) put("i", f.i)
         if (f.etichette.isNotEmpty()) put("e", mappa(f.etichette))
         if (f.colori.isNotEmpty()) put("c", mappa(f.colori))
         if (!f.testo.isNullOrBlank()) put("x", f.testo)
@@ -221,7 +235,8 @@ object IndicePortatile {
         }
         return FotoP(j.getString("p"), j.optLong("s"), j.optLong("d"), mappaDa(j.optString("e")), mappaDa(j.optString("c")),
             j.optString("x").ifEmpty { null }, j.optDouble("sr", 0.0).toFloat(), volti,
-            if (conClip) j.optString("k").takeIf { it.isNotEmpty() }?.let { daF16(it) } else null, lista(j.optJSONArray("man")), lista(j.optJSONArray("rim")))
+            if (conClip) j.optString("k").takeIf { it.isNotEmpty() }?.let { daF16(it) } else null, lista(j.optJSONArray("man")), lista(j.optJSONArray("rim")),
+            j.optLong("i", 0L))
     }
 
     // ------------------------------------------------------------ vettori in mezza precisione (base64)

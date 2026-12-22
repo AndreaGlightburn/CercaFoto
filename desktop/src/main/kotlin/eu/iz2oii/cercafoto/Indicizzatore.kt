@@ -97,6 +97,8 @@ object Indicizzatore {
         }
     }
 
+    /** foto riconosciute dall'impronta nell'ultimo aggiornamento (spostate o copiate, non rianalizzate) */
+    @Volatile var ultimeRitrovate = 0
     fun ferma() { lavoro?.cancel() }
 
     /** metadati (fotocamera, GPS, località, data di scatto): veloci, anche per le foto indicizzate con le versioni precedenti */
@@ -127,7 +129,7 @@ object Indicizzatore {
         val presenti = file.mapTo(HashSet()) { it.file.absolutePath }
         // via solo le foto sparite da cartelle raggiungibili (o da cartelle tolte dall'elenco)
         val rimosse = noti.filter { (p, s) -> p !in presenti && (s.cartella == null || s.cartella in raggiungibili || s.cartella !in cartelle) }.map { it.value.id }
-        Db.rimuovi(rimosse)
+        // le foto sparite si tolgono dopo l'analisi: se sono state spostate, i loro dati servono alle copie nel posto nuovo
         val daFare = file.filter { f -> noti[f.file.absolutePath].let { it == null || it.modificata != f.file.lastModified() || it.dimensione != f.file.length() } }
             .sortedByDescending { it.file.lastModified() }
         // indici portatili trovati sulle cartelle (scritti dal telefono o da un altro PC): niente rianalisi
@@ -137,6 +139,7 @@ object Indicizzatore {
         // prima le date di scatto delle foto già note: servono subito per le età (data di nascita)
         faseMetadati()
         val dalIndice = AtomicInteger(0)
+        val ritrovate = AtomicInteger(0)
         val fatte = AtomicInteger(0)
         stato.value = Avanzamento(true, "analisi", 0, daFare.size)
         withContext(pool) {
@@ -147,7 +150,15 @@ object Indicizzatore {
                         val f = ff.file
                         val pk = pacchetti[ff.cartella]
                         val x = pk?.let { k -> Portatile.relativo(java.io.File(ff.cartella), f.absolutePath)?.let { rel -> k.foto(rel, f.length()) } }
-                        if (x != null && runCatching { Portatile.usa(ff, x, mappe[ff.cartella] ?: emptyMap()) }.getOrDefault(false)) dalIndice.incrementAndGet()
+                        // stessa foto già analizzata altrove (spostata, copiata, rinominata): si copiano i dati
+                        val imp = runCatching { Impronta.di(f) }.getOrDefault(0L)
+                        val stessa = if (x == null) Db.fotoPerImpronta(imp, f.absolutePath) else null
+                        val xi = if (x == null && stessa == null && imp != 0L) runCatching { pk?.fotoPerImpronta(imp) }.getOrNull() else null
+                        if (stessa != null && runCatching { Db.copiaAnalisi(stessa, f, ff.cartella, imp) }.isSuccess) { ritrovate.incrementAndGet() }
+                        else if ((x ?: xi) != null && runCatching { Portatile.usa(ff, (x ?: xi)!!, mappe[ff.cartella] ?: emptyMap()) }.getOrDefault(false)) {
+                            dalIndice.incrementAndGet()
+                            if (imp != 0L) Db.u("UPDATE foto SET impronta = ? WHERE percorso = ?", imp, f.absolutePath)
+                        }
                         else runCatching {
                             val r = Analisi.analizza(f)
                             val scatto = Immagini.dataScatto(f)
@@ -155,6 +166,7 @@ object Indicizzatore {
                             val id = Db.salva(f.absolutePath, ff.cartella, f.name, f.parentFile?.name ?: "", data, f.lastModified(), f.length(),
                                 r?.volti ?: emptyList(), r?.sorriso ?: 0f, r?.colori ?: emptyMap(), r?.clip ?: (if (Clip.disponibile) FloatArray(0) else null), r?.etichette ?: emptyMap())
                             if (scatto != null) Db.u("UPDATE foto SET data_exif = ? WHERE id = ?", scatto, id)
+                            if (imp != 0L) Db.salvaImpronta(id, imp)
                             r?.miniatura?.let { Percorsi.miniatura(id).writeBytes(it) }
                         }
                         val n = fatte.incrementAndGet()
@@ -164,6 +176,15 @@ object Indicizzatore {
             }
         }
         pacchetti.values.forEach { (it as? AutoCloseable)?.let { c -> runCatching { c.close() } } }
+        if (kotlinx.coroutines.currentCoroutineContext().isActive) Db.rimuovi(rimosse)
+        ultimeRitrovate = ritrovate.get()
+        // impronte delle foto analizzate prima di questa funzione (solo file raggiungibili)
+        val senzaImp = Db.senzaImpronta().filter { File(it.second).exists() }
+        for ((i, x) in senzaImp.withIndex()) {
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
+            runCatching { Impronta.di(File(x.second)) }.getOrNull()?.takeIf { it != 0L }?.let { Db.salvaImpronta(x.first, it) }
+            if (i % 50 == 0) stato.value = Avanzamento(true, "impronte", i, senzaImp.size)
+        }
         // video: tolti quelli spariti, analizzati i nuovi o modificati
         val notiV = Db.statiVideo()
         val presentiV = video.mapTo(HashSet()) { it.file.absolutePath }

@@ -123,6 +123,9 @@ object Db {
             runCatching { s.execute("ALTER TABLE persona ADD COLUMN sesso REAL") }
             for (col in listOf("data_exif INTEGER DEFAULT 0", "attrver INTEGER DEFAULT 0")) runCatching { s.execute("ALTER TABLE foto ADD COLUMN $col") }
             runCatching { s.execute("ALTER TABLE persona ADD COLUMN nascita TEXT") }
+            // impronta del file: riconosce una foto spostata, copiata o rinominata senza rianalizzarla
+            runCatching { s.execute("ALTER TABLE foto ADD COLUMN impronta INTEGER DEFAULT 0") }
+            s.execute("CREATE INDEX IF NOT EXISTS foto_impronta ON foto(impronta)")
             s.execute("CREATE TABLE IF NOT EXISTS esempio_zona(id INTEGER PRIMARY KEY AUTOINCREMENT, filtro_id INTEGER, foto_id INTEGER, l REAL, t REAL, r REAL, b REAL, giusto INTEGER, vettore BLOB)")
         }
     }
@@ -434,6 +437,47 @@ object Db {
     fun copertinaDaFoto(personaId: Long, fotoId: Long) =
         u("UPDATE persona SET copertina = (SELECT id FROM volto WHERE foto_id = ? AND persona_id = ? ORDER BY manuale, area DESC LIMIT 1) WHERE id = ? " +
             "AND EXISTS (SELECT 1 FROM volto WHERE foto_id = ? AND persona_id = ?)", fotoId, personaId, personaId, fotoId, personaId)
+
+    // ------------------------------------------------------------ impronte (foto spostate o copiate)
+
+    fun fotoPerImpronta(impronta: Long, tranne: String): Long? {
+        if (impronta == 0L) return null
+        var r: Long? = null
+        q("SELECT id FROM foto WHERE impronta = ? AND percorso <> ? AND video_id = 0 LIMIT 1", impronta, tranne) { r = it.getLong(1) }
+        return r
+    }
+
+    fun salvaImpronta(id: Long, impronta: Long) = u("UPDATE foto SET impronta = ? WHERE id = ?", impronta, id)
+
+    fun senzaImpronta(): List<Pair<Long, String>> {
+        val l = ArrayList<Pair<Long, String>>()
+        q("SELECT id, percorso FROM foto WHERE IFNULL(impronta, 0) = 0 AND video_id = 0") { l += it.getLong(1) to it.getString(2) }
+        return l
+    }
+
+    private fun colonne(t: String): List<String> { val l = ArrayList<String>(); q("PRAGMA table_info($t)") { l += it.getString(2) }; return l }
+
+    /**
+     * Copia l'analisi della foto [da] (volti con persone, etichette, testo, ricerca libera, metadati, correzioni) sul file [f]
+     * trovato in un altro posto con la stessa impronta: nessuna rianalisi, il file non viene toccato.
+     */
+    fun copiaAnalisi(da: Long, f: File, cartella: String, impronta: Long): Long = tx {
+        val propri = mapOf<String, Any?>("percorso" to f.absolutePath, "cartella" to cartella, "nome" to f.name, "album" to (f.parentFile?.name ?: ""),
+            "modificata" to f.lastModified(), "dimensione" to f.length(), "impronta" to impronta)
+        val cf = colonne("foto").filter { it != "id" }
+        u("DELETE FROM foto WHERE percorso = ?", f.absolutePath)
+        val nuovo = ins("INSERT INTO foto(${cf.joinToString(",")}) SELECT ${cf.joinToString(",") { if (it in propri) "?" else it }} FROM foto WHERE id = ?",
+            *(cf.filter { it in propri }.map { propri[it] } + da).toTypedArray())
+        val cv = colonne("volto").filter { it != "id" }
+        val vecchi = ArrayList<Long>(); q("SELECT id FROM volto WHERE foto_id = ? ORDER BY id", da) { vecchi += it.getLong(1) }
+        for (v in vecchi) {
+            val n = ins("INSERT INTO volto(${cv.joinToString(",")}) SELECT ${cv.joinToString(",") { if (it == "foto_id") "?" else it }} FROM volto WHERE id = ?", nuovo, v)
+            runCatching { Percorsi.volto(v).takeIf { it.exists() }?.copyTo(Percorsi.volto(n), true) }
+        }
+        runCatching { u("INSERT OR REPLACE INTO zona(foto_id, dati) SELECT ?, dati FROM zona WHERE foto_id = ?", nuovo, da) }
+        runCatching { Percorsi.miniatura(da).takeIf { it.exists() }?.copyTo(Percorsi.miniatura(nuovo), true) }
+        nuovo
+    }
 
     fun impostaSesso(personaId: Long, maschio: Float?) = u("UPDATE persona SET sesso = ? WHERE id = ?", maschio, personaId)
     fun impostaSessoVolto(voltoId: Long, maschio: Float?) = u("UPDATE volto SET sesso = ? WHERE id = ?", maschio, voltoId)

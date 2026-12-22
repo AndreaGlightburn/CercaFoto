@@ -35,6 +35,30 @@ class MediaFoto(
 }
 
 /** Carica un'immagine ridotta: miniatura di sistema per galleria/cartelle, decodifica diretta per i file dell'app (fotogrammi) */
+/**
+ * Impronta del file: dimensione + primi e ultimi 16 KB. Uguale per la stessa foto spostata, copiata o rinominata;
+ * diversa appena cambia il contenuto. Si leggono solo 32 KB, quindi è veloce anche su un disco esterno.
+ */
+fun improntaFile(ctx: Context, uri: Uri): Long {
+    val pfd = if (uri.scheme == "file") android.os.ParcelFileDescriptor.open(java.io.File(uri.path!!), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        else ctx.contentResolver.openFileDescriptor(uri, "r") ?: return 0L
+    pfd.use { d ->
+        java.io.FileInputStream(d.fileDescriptor).channel.use { ch ->
+            val n = ch.size()
+            if (n <= 0L) return 0L
+            val md = java.security.MessageDigest.getInstance("SHA-1")
+            md.update(java.nio.ByteBuffer.allocate(8).putLong(n).array())
+            val b = java.nio.ByteBuffer.allocate(16384)
+            fun leggi(pos: Long) { b.clear(); ch.position(pos); while (b.hasRemaining() && ch.read(b) > 0) {}; b.flip(); md.update(b) }
+            leggi(0L)
+            if (n > 16384L) leggi(maxOf(16384L, n - 16384L))
+            val h = md.digest()
+            var x = 0L; for (i in 0 until 8) x = (x shl 8) or (h[i].toLong() and 0xff)
+            return if (x == 0L) 1L else x
+        }
+    }
+}
+
 fun caricaBitmap(ctx: Context, uri: Uri, lato: Int): Bitmap {
     var bmp = if (uri.scheme == "file") {
         val path = uri.path!!
@@ -587,7 +611,7 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
             val c = esterne[id]
             id !in presenti && if (c == null) volumi[id].let { it == null || it in volumiMontati } else (c in raggiungibili || c !in cartelle)
         }
-        db.rimuovi(rimosse)
+        // le foto sparite si tolgono solo dopo l'analisi: se sono state spostate, i loro dati servono alle copie nel posto nuovo
         var cambiato = rimosse.isNotEmpty()
 
         // 1) Completa le foto già analizzate con la versione precedente (solo colori/età/sesso/capelli/abiti)
@@ -626,14 +650,32 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
         if (tot > 0 && !isStopped) {
             cambiato = true
             Analizzatore(ctx, Impostazioni.ocr(ctx)).use { an ->
-                var usate = 0
+                var usate = 0; var ritrovate = 0
                 for ((i, m) in daFare.withIndex()) {
                     if (isStopped) break
                     val k = "foto:${m.id}"
                     if (Registro.salta(ctx, k)) { runCatching { db.salva(m, null) }; continue }
                     Registro.inizio(ctx, k)
                     val x = m.cartella?.let { c -> ip.di(c)?.let { ix -> m.uri?.let { u -> Portatile.relativo(c, u) }?.let { rel -> runCatching { ix.foto(rel, m.dimensione) }.getOrNull() } } }
+                    // stessa foto già analizzata altrove (spostata, copiata, rinominata): si copiano i dati, niente analisi
+                    val imp = runCatching { improntaFile(ctx, m.uriEffettivo) }.getOrDefault(0L)
+                    val stessa = if (x == null) db.fotoPerImpronta(imp, m.id) else null
+                    // spostata dentro il disco o arrivata da un altro dispositivo: cercata nell'indice per impronta
+                    val xi = if (x == null && stessa == null && imp != 0L) m.cartella?.let { c -> ip.di(c)?.let { ix -> runCatching { ix.fotoPerImpronta(imp) }.getOrNull() } } else null
+                    if (xi != null && runCatching { Portatile.usa(db, m, xi, ip.mappe[m.cartella] ?: emptyMap()) }.isSuccess) {
+                        db.salvaImpronta(m.id, imp); Registro.fine(ctx); usate++; continue
+                    }
+                    if (stessa != null && runCatching { db.copiaAnalisi(stessa, m, imp) }.isSuccess) {
+                        Registro.fine(ctx)
+                        ritrovate++
+                        if (i % 20 == 0 || i == tot - 1) {
+                            setProgress(workDataOf("fase" to "analisi", "fatte" to i + 1, "totale" to tot, "prima" to giaFatte))
+                            runCatching { nm.notify(NOTIFICA, notifica("Foto ${i + 1} di $tot (già nota, spostata)", i + 1, tot)) }
+                        }
+                        continue
+                    }
                     if (x != null && runCatching { Portatile.usa(db, m, x, ip.mappe[m.cartella] ?: emptyMap()) }.isSuccess) {
+                        if (imp != 0L) db.salvaImpronta(m.id, imp)
                         Registro.fine(ctx)
                         usate++
                         if (i % 20 == 0 || i == tot - 1) {
@@ -648,13 +690,31 @@ class Indicizzatore(private val ctx: Context, p: WorkerParameters) : CoroutineWo
                     }.getOrNull()
                     if (r != null && m.uri != null) r.dataExif = dataExif(ctx, m.uri)
                     db.salva(m, r)
+                    if (imp != 0L) db.salvaImpronta(m.id, imp)
                     Registro.fine(ctx)
                     if (i % 5 == 0 || i == tot - 1) {
                         setProgress(workDataOf("fase" to "analisi", "fatte" to i + 1, "totale" to tot, "prima" to giaFatte))
                         runCatching { nm.notify(NOTIFICA, notifica("Foto ${i + 1} di $tot", i + 1, tot)) }
                     }
                 }
-                ctx.getSharedPreferences("impostazioni", Context.MODE_PRIVATE).edit().putInt("portatile_usate", usate).apply()
+                ctx.getSharedPreferences("impostazioni", Context.MODE_PRIVATE).edit().putInt("portatile_usate", usate).putInt("ritrovate", ritrovate).apply()
+                if (ritrovate > 0) db.riconta()
+            }
+        }
+        if (!isStopped) db.rimuovi(rimosse)
+        // impronte delle foto analizzate prima di questa funzione: servono per riconoscerle quando verranno spostate
+        if (!isStopped) {
+            val collegate = Unita.uuidCollegati(ctx)
+            // solo i file raggiungibili ora: quelli dei dischi scollegati si fanno quando li ricolleghi
+            val senza = db.senzaImpronta().filter { (_, u) ->
+                val s = u.toString()
+                !s.startsWith("content://com.android.externalstorage.documents/tree/") ||
+                    Uri.decode(s.substringAfter("/tree/").substringBefore('/')).substringBefore(':').let { it in collegate || it == "primary" }
+            }
+            for ((i, x) in senza.withIndex()) {
+                if (isStopped) break
+                runCatching { improntaFile(ctx, x.second) }.getOrNull()?.takeIf { it != 0L }?.let { db.salvaImpronta(x.first, it) }
+                if (i % 50 == 0 || i == senza.size - 1) setProgress(workDataOf("fase" to "impronte", "fatte" to i + 1, "totale" to senza.size))
             }
         }
         // 3) Video (solo in carica, salvo diversa impostazione)

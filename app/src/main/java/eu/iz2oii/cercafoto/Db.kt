@@ -89,7 +89,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 12) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 13) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -126,7 +126,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 12)
+        onUpgrade(db, 1, 13)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -169,6 +169,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             for (col in listOf("eta_min REAL", "eta_max REAL", "capo TEXT")) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN $col") }
             runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN data_exif INTEGER DEFAULT 0") }
             runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
+        }
+        if (o < 13) {
+            // impronta del file (dimensione + inizio + fine): riconosce una foto spostata o copiata altrove senza rianalizzarla
+            runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN impronta INTEGER DEFAULT 0") }
+            db.execSQL("CREATE INDEX IF NOT EXISTS foto_impronta ON foto(impronta)")
         }
         if (o < 12) {
             // foto uguali unite a mano: la copia resta sul disco ma nell'app conta solo la principale
@@ -730,6 +735,54 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             return dest
         } finally { db.endTransaction() }
     }
+
+    // ------------------------------------------------------------ impronte (foto spostate o copiate)
+
+    /** Una foto già analizzata con la stessa impronta (anche su un disco ora scollegato) */
+    fun fotoPerImpronta(impronta: Long, tranne: Long): Long? {
+        if (impronta == 0L) return null
+        return readableDatabase.rawQuery("SELECT id FROM foto WHERE impronta = ? AND id <> ? AND video_id = 0 AND IFNULL(copia_di, 0) = 0 LIMIT 1",
+            arrayOf(impronta.toString(), tranne.toString())).use { if (it.moveToFirst()) it.getLong(0) else null }
+    }
+
+    fun salvaImpronta(id: Long, impronta: Long) = writableDatabase.execSQL("UPDATE foto SET impronta = ? WHERE id = ?", arrayOf(impronta, id))
+
+    /** foto senza impronta: (id, uri) */
+    fun senzaImpronta(): List<Pair<Long, Uri>> {
+        val l = ArrayList<Pair<Long, Uri>>()
+        readableDatabase.rawQuery("SELECT id, uri FROM foto WHERE IFNULL(impronta, 0) = 0 AND video_id = 0", null).use { c ->
+            while (c.moveToNext()) l += c.getLong(0) to uriDi(c.getLong(0), c.getString(1))
+        }
+        return l
+    }
+
+    private fun colonne(t: String): List<String> = readableDatabase.rawQuery("PRAGMA table_info($t)", null).use { c ->
+        val l = ArrayList<String>(); while (c.moveToNext()) l += c.getString(1); l
+    }
+
+    /**
+     * Copia l'analisi della foto [da] (volti con persone, etichette, testo, colori, metadati, correzioni) sulla foto [m]
+     * appena trovata in un altro posto: nessuna rianalisi. Il file non viene toccato.
+     */
+    fun copiaAnalisi(da: Long, m: MediaFoto, impronta: Long) {
+        val db = writableDatabase
+        val propri = mapOf("id" to m.id, "modificata" to m.modificata, "uri" to m.uri?.toString(), "cartella" to m.cartella, "volume" to m.volume,
+            "nome" to m.nome, "album" to m.album, "impronta" to impronta, "copia_di" to 0L)
+        val cf = colonne("foto")
+        val sel = cf.joinToString(",") { if (it in propri) "?" else it }
+        val arg = cf.filter { it in propri }.map { propri[it] } + da
+        db.beginTransaction()
+        try {
+            db.execSQL("DELETE FROM volto WHERE foto_id = ?", arrayOf(m.id))
+            db.execSQL("INSERT OR REPLACE INTO foto(${cf.joinToString(",")}) SELECT $sel FROM foto WHERE id = ?", arg.toTypedArray())
+            val cv = colonne("volto").filter { it != "id" }
+            db.execSQL("INSERT INTO volto(${cv.joinToString(",")}) SELECT ${cv.joinToString(",") { if (it == "foto_id") "?" else it }} FROM volto WHERE foto_id = ?",
+                arrayOf(m.id, da))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun riconta() { val db = writableDatabase; db.beginTransaction(); try { ricontaInterno(db); db.setTransactionSuccessful() } finally { db.endTransaction() } }
 
     // ------------------------------------------------------------ foto doppie (unione solo su scelta dell'utente)
 
