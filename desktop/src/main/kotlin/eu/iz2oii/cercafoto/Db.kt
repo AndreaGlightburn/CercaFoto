@@ -447,6 +447,15 @@ object Db {
         return r
     }
 
+    /** impronte per cartella: (foto, con impronta) */
+    fun impronte(): Map<String, Pair<Int, Int>> {
+        val m = HashMap<String, Pair<Int, Int>>()
+        q("SELECT IFNULL(cartella, ''), COUNT(*), SUM(CASE WHEN IFNULL(impronta, 0) <> 0 THEN 1 ELSE 0 END) FROM foto WHERE video_id = 0 GROUP BY IFNULL(cartella, '')") {
+            m[it.getString(1)] = it.getInt(2) to it.getInt(3)
+        }
+        return m
+    }
+
     fun salvaImpronta(id: Long, impronta: Long) = u("UPDATE foto SET impronta = ? WHERE id = ?", impronta, id)
 
     fun senzaImpronta(): List<Pair<Long, String>> {

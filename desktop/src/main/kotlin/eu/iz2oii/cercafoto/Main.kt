@@ -953,6 +953,15 @@ fun SchermataIndice(finestra: java.awt.Window) {
             Column(Modifier.padding(16.dp)) {
                 val nVid by Stato.nVideo.collectAsState()
                 Text("Foto analizzate: $nFoto · Video: $nVid · Volti: $nVolti · Persone: $nPersone")
+                // quante foto hanno già l'impronta del file (serve a riconoscerle se spostate), per cartella
+                val imp by produceState(emptyMap<String, Pair<Int, Int>>(), nFoto, av.attivo, av.fase) { value = withContext(Dispatchers.IO) { runCatching { Db.impronte() }.getOrDefault(emptyMap()) } }
+                if (imp.isNotEmpty()) {
+                    val tot = imp.values.sumOf { it.first }; val con = imp.values.sumOf { it.second }
+                    Text("Impronte dei file (per riconoscere le foto spostate): $con di $tot" + if (tot > 0) " (${con * 100L / tot}%)" else "",
+                        fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                    for ((c, v) in imp.entries.sortedBy { it.key }) if (v.second < v.first)
+                        Text("• $c: ${v.second} di ${v.first}" + if (!File(c).exists()) " (cartella non raggiungibile: si calcolano quando torna)" else "", style = MaterialTheme.typography.bodySmall)
+                }
                 when {
                     av.attivo && av.fase == "volti" -> { Text("Raggruppo i volti…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     av.attivo && av.totale > 0 -> {

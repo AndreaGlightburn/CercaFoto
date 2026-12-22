@@ -1513,6 +1513,16 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                     if (s.esclusi > 0) Text("• tolti dai gruppi o in foto doppie: ${s.esclusi}", style = MaterialTheme.typography.bodySmall)
                 }
+                val imp by produceState(emptyMap<String, Pair<Int, Int>>(), nFoto, av.attivo, av.fase) { value = vm.impronte() }
+                if (imp.isNotEmpty()) {
+                    val tot = imp.values.sumOf { it.first }; val con = imp.values.sumOf { it.second }
+                    val gal = imp[""]
+                    Text("Impronte dei file (per riconoscere le foto spostate): $con di $tot" + if (tot > 0) " (${con * 100L / tot}%)" else "",
+                        style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                    gal?.let { (t, i) -> Text("• galleria del telefono: $i di $t", style = MaterialTheme.typography.bodySmall) }
+                    if (imp.size > 1) Text("• dischi e cartelle: ${imp.filterKeys { it.isNotEmpty() }.values.sumOf { it.second }} di ${imp.filterKeys { it.isNotEmpty() }.values.sumOf { it.first }} (dettaglio per unità in «Cartelle e unità esterne»)",
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 Spacer(Modifier.height(8.dp))
                 when {
                     av.attivo && av.fase == "volti" -> { Text("Raggruppo i volti…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -1615,6 +1625,7 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall)
                 val collegate = remember(cartelle) { Unita.uuidCollegati(ctx) }
                 val perCartella by produceState(emptyMap<String, Int>(), cartelle) { value = vm.fotoPerCartella() }
+                val imp by produceState(emptyMap<String, Pair<Int, Int>>(), cartelle, av.attivo) { value = vm.impronte() }
                 var daTogliere by remember { mutableStateOf<String?>(null) }
                 daTogliere?.let { t ->
                     AlertDialog(onDismissRequest = { daTogliere = null }, title = { Text("Togliere ${nomeCartella(t)}?") },
@@ -1628,7 +1639,8 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(nomeCartella(c) + if (scollegata) "  (scollegata)" else "  (collegata)", style = MaterialTheme.typography.bodyMedium)
                         // stesso nome per più unità (es. dischi uguali o partizioni): l'identificativo del volume e le foto le distinguono
-                        Text(listOfNotNull(uuid?.takeIf { it != "primary" && it != "home" }?.let { "ID unità $it" }, "${perCartella[c] ?: 0} foto indicizzate")
+                        Text(listOfNotNull(uuid?.takeIf { it != "primary" && it != "home" }?.let { "ID unità $it" }, "${perCartella[c] ?: 0} foto indicizzate",
+                            imp[c]?.let { (t, i) -> if (i >= t) "impronte complete" else "impronte $i di $t" + if (scollegata) " (si calcolano quando la ricolleghi)" else "" })
                             .joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                         var port by remember(c) { mutableStateOf(Portatile.attivo(ctx, c)) }
                         Row(verticalAlignment = Alignment.CenterVertically) {

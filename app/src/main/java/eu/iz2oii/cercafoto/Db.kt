@@ -596,6 +596,16 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         return m
     }
 
+    /** impronte per cartella: chiave "" = galleria del telefono; valore = (foto, con impronta) */
+    fun impronte(): Map<String, Pair<Int, Int>> {
+        val m = HashMap<String, Pair<Int, Int>>()
+        readableDatabase.rawQuery("SELECT IFNULL(cartella, ''), COUNT(*), SUM(CASE WHEN IFNULL(impronta, 0) <> 0 THEN 1 ELSE 0 END) FROM foto " +
+            "WHERE video_id = 0 AND IFNULL(copia_di, 0) = 0 GROUP BY IFNULL(cartella, '')", null).use { c ->
+            while (c.moveToNext()) m[c.getString(0)] = c.getInt(1) to c.getInt(2)
+        }
+        return m
+    }
+
     fun impostaSesso(personaId: Long, maschio: Float?) {
         writableDatabase.update("persona", ContentValues().apply { if (maschio == null) putNull("sesso") else put("sesso", maschio) }, "id=?", arrayOf(personaId.toString()))
     }

@@ -380,6 +380,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         Unita.rifiuta(getApplication(), uuid); aggiornaUnita()
     }
 
+    suspend fun impronte(): Map<String, Pair<Int, Int>> = withContext(Dispatchers.IO) { runCatching { db.impronte() }.getOrDefault(emptyMap()) }
     suspend fun fotoPerCartella(): Map<String, Int> = withContext(Dispatchers.IO) { runCatching { db.fotoPerCartella() }.getOrDefault(emptyMap()) }
 
     fun aggiungiCartella(uri: android.net.Uri) {
