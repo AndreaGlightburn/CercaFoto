@@ -21,6 +21,8 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         ndk { abiFilters += listOf("arm64-v8a") }
+        // solo italiano e inglese per i testi delle librerie
+        resourceConfigurations += listOf("it", "en")
     }
     signingConfigs {
         create("fissa") {
@@ -33,7 +35,10 @@ android {
     }
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
+            // R8: toglie il codice mai usato delle librerie (l'APK pesa molto meno); nomi non cambiati
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("fissa")
         }
     }

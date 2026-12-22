@@ -1564,6 +1564,8 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
 
         CardDoppioni(vm)
 
+        CardSpazio()
+
         CardErrori(av.attivo)
 
         if (accessoParziale(ctx)) {
@@ -1943,6 +1945,48 @@ fun DialogoDoppioni(vm: AppVM, chiudi: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+
+private fun dimensione(f: java.io.File): Long = if (!f.exists()) 0L else if (f.isFile) f.length() else (f.listFiles()?.sumOf { dimensione(it) } ?: 0L)
+private fun mb(b: Long) = if (b >= 1L shl 30) String.format("%.1f GB", b / 1073741824.0) else String.format("%.0f MB", b / 1048576.0)
+
+/** Quanto occupa l'app e cosa si può liberare senza perdere nulla */
+@Composable
+private fun CardSpazio() {
+    val ctx = LocalContext.current
+    var giro by remember { mutableIntStateOf(0) }
+    val voci by produceState<List<Pair<String, Long>>?>(null, giro) {
+        value = withContext(Dispatchers.IO) {
+            val db = ctx.getDatabasePath("indice.db")
+            listOf(
+                "Indice (volti, etichette, testo, persone)" to (dimensione(db) + dimensione(java.io.File(db.path + "-wal")) + dimensione(java.io.File(db.path + "-journal"))),
+                "Immagini dei momenti dei video" to dimensione(java.io.File(ctx.filesDir, "fotogrammi")),
+                "Miniature dei volti" to dimensione(java.io.File(ctx.filesDir, "volti")),
+                "Elenchi dei dischi salvati" to dimensione(java.io.File(ctx.filesDir, "elenchi")),
+                "File temporanei" to dimensione(ctx.cacheDir),
+            )
+        }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Spazio occupato", fontWeight = FontWeight.Bold)
+            val v = voci
+            if (v == null) Text("Calcolo…", style = MaterialTheme.typography.bodySmall)
+            else {
+                for ((n, b) in v) Row { Text(n, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall); Text(mb(b), style = MaterialTheme.typography.bodySmall) }
+                Text("Totale dati: ${mb(v.sumOf { it.second })}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            }
+            Text("Miniature, elenchi e file temporanei si possono svuotare: vengono ricreati quando servono (le miniature solo con il disco collegato).",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+            OutlinedButton({
+                listOf(java.io.File(ctx.filesDir, "volti"), java.io.File(ctx.filesDir, "elenchi")).forEach { it.deleteRecursively() }
+                ctx.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                CacheVolti.lru.evictAll()
+                giro++
+            }, Modifier.padding(top = 4.dp)) { Text("Svuota") }
         }
     }
 }
