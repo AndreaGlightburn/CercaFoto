@@ -384,15 +384,17 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         } finally { db.endTransaction() }
     }
 
-    fun caricaFoto(): List<FotoIdx> {
+    /** [soloPersona]: solo le foto di quella persona (per la sua scheda, senza caricare tutto l'elenco) */
+    fun caricaFoto(soloPersona: Long? = null): List<FotoIdx> {
         val db = readableDatabase
+        val filtro = if (soloPersona == null) "" else " AND f.id IN (SELECT foto_id FROM volto WHERE persona_id = $soloPersona)"
         val pers = HashMap<Long, MutableSet<Long>>()
         val attr = HashMap<Long, MutableList<VoltoAttr>>()
         // età rese coerenti: fascia a mano, data di nascita della persona, data di scatto, mediana delle altre foto
         class Riga(val foto: Long, val id: Long, val persona: Long, val maschio: Float, val capelli: String?, val abiti: String?, val capo: String?, val area: Float)
         val righe = ArrayList<Riga>(); val facce = ArrayList<Eta.Faccia>()
         db.rawQuery("SELECT v.foto_id, v.persona_id, v.eta, v.maschio, v.capelli, v.abiti, v.area, v.id, v.eta_min, v.eta_max, v.capo, f.data, IFNULL(f.data_exif, 0), v.sesso " +
-            "FROM volto v JOIN foto f ON f.id = v.foto_id", null).use { c ->
+            "FROM volto v JOIN foto f ON f.id = v.foto_id WHERE 1 = 1$filtro", null).use { c ->
             while (c.moveToNext()) {
                 val f = c.getLong(0); val p = c.getLong(1)
                 if (p > 0) pers.getOrPut(f) { mutableSetOf() }.add(p)
@@ -423,16 +425,29 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         val unico = HashMap<String, String>()
         val uriVideo = HashMap<String, Uri>()
         fun u(s: String?): String = if (s.isNullOrEmpty()) "" else unico.getOrPut(s) { s }
-        fun mappa(m: Map<String, Int>): Map<String, Int> = when (m.size) {
-            0 -> emptyMap(); 1 -> m.entries.first().let { java.util.Collections.singletonMap(u(it.key), it.value) }
-            else -> HashMap<String, Int>(m.size * 4 / 3 + 1).also { h -> for ((k, v) in m) h[u(k)] = v }
+        // "chiave:valore;chiave:valore" letto direttamente in due array (molta meno memoria di una HashMap per foto)
+        fun mappa(s: String?, togli: Set<String> = emptySet()): Map<String, Int> {
+            if (s.isNullOrEmpty()) return emptyMap()
+            var n = 1; for (ch in s) if (ch == ';') n++
+            val k = arrayOfNulls<String>(n); val v = IntArray(n); var q = 0
+            var i = 0
+            while (i < s.length) {
+                var j = s.indexOf(';', i); if (j < 0) j = s.length
+                val d = s.lastIndexOf(':', j - 1)
+                if (d > i) {
+                    val chiave = s.substring(i, d)
+                    if (chiave !in togli) { k[q] = u(chiave); v[q] = s.substring(d + 1, j).toIntOrNull() ?: 0; q++ }
+                }
+                i = j + 1
+            }
+            return if (q == 0) emptyMap() else MappaCompatta(k.copyOf(q).requireNoNulls(), v.copyOf(q))
         }
         db.rawQuery("SELECT f.id, f.data, f.nome, f.album, f.etichette, f.volti, f.sorriso, f.testo, f.colori, f.uri, f.cartella, f.manuali, f.rimosse, v.uri, f.tempo, v.durata, " +
             "f.fotocamera, f.lat, f.lon, f.luogo " +
-            "FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 WHERE IFNULL(f.copia_di, 0) = 0 ORDER BY f.data DESC", null).use { c ->
+            "FROM foto f LEFT JOIN video v ON v.id = f.video_id AND f.video_id <> 0 WHERE IFNULL(f.copia_di, 0) = 0$filtro ORDER BY f.data DESC", null).use { c ->
             while (c.moveToNext()) {
                 val rimosse = c.getString(12)?.takeIf { it.isNotBlank() }?.split(';')?.filter { it.isNotBlank() }?.map { u(it) }?.toSet() ?: emptySet()
-                val et = mappa(decodifica(c.getString(4)).let { m -> if (rimosse.isEmpty()) m else m.filterKeys { it !in rimosse } })
+                val et = mappa(c.getString(4), rimosse)
                 val testo = c.getString(7) ?: ""
                 val norm = if (testo.isEmpty()) "" else Testo.normalizza(testo).let { if (it == testo) testo else it }
                 out += FotoIdx(
@@ -441,7 +456,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
                     album = u(c.getString(3)), etichette = et, volti = c.getInt(5),
                     sorriso = c.getFloat(6), testo = norm, testoOriginale = testo,
                     persone = pers[c.getLong(0)] ?: emptySet(),
-                    colori = mappa(decodifica(c.getString(8))),
+                    colori = mappa(c.getString(8)),
                     attr = attr[c.getLong(0)] ?: emptyList(),
                     uri = uriDi(c.getLong(0), c.getString(9)),
                     cartella = c.getString(10)?.let { u(it) },
@@ -977,4 +992,17 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("DELETE FROM volto"); db.execSQL("DELETE FROM foto"); db.execSQL("DELETE FROM persona"); db.execSQL("DELETE FROM riferimento")
         db.execSQL("DELETE FROM video"); cartellaFotogrammi.listFiles()?.forEach { it.delete() }
     }
+}
+
+
+/** Mappa di sola lettura su due array: per le poche etichette/colori di una foto pesa una frazione di una HashMap */
+class MappaCompatta(private val k: Array<String>, private val v: IntArray) : AbstractMap<String, Int>() {
+    override val size get() = k.size
+    override fun get(key: String): Int? { for (i in k.indices) if (k[i] == key) return v[i]; return null }
+    override fun containsKey(key: String): Boolean = k.any { it == key }
+    override val entries: Set<Map.Entry<String, Int>>
+        get() = object : AbstractSet<Map.Entry<String, Int>>() {
+            override val size get() = k.size
+            override fun iterator() = k.indices.asSequence().map { i -> java.util.AbstractMap.SimpleImmutableEntry(k[i], v[i]) as Map.Entry<String, Int> }.iterator()
+        }
 }

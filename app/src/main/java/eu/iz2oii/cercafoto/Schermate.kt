@@ -1151,7 +1151,10 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
     val foto by vm.foto.collectAsStateWithLifecycle()
     val p = persone.firstOrNull { it.id == id }
     if (p == null) { LaunchedEffect(Unit) { indietro() }; return }
-    val sue = remember(foto, id) { vm.comprimiVideo(foto.filter { id in it.persone }) }
+    // se l'elenco completo non è in memoria (app appena riaperta, memoria liberata) le sue foto si leggono dal database
+    val proprie = remember(foto, id) { foto.filter { id in it.persone } }
+    val daDb by produceState<List<FotoIdx>?>(null, id, proprie.isEmpty(), p?.foto) { value = if (proprie.isEmpty()) vm.fotoDiPersona(id) else null }
+    val sue = remember(proprie, daDb) { vm.comprimiVideo(proprie.ifEmpty { daDb ?: emptyList() }) }
     var dialogoNome by remember { mutableStateOf(false) }
     var dialogoUnisci by remember { mutableStateOf(false) }
     var unisciIn by remember { mutableStateOf<Persona?>(null) }

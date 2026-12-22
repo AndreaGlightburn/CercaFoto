@@ -171,7 +171,7 @@ object Portatile {
                 tmp.outputStream().buffered(1 shl 16).use { IndicePortatile.scrivi(IndicePortatile.Pacchetto("android", dispositivo(ctx), System.currentTimeMillis(), persone, foto, emptyList()), it) }
                 scriviFile(ctx, tree, tmp)
             } finally { tmp.delete() }
-        }) } catch (t: Throwable) { Registro.scrivi(ctx, "Indice non scritto sul disco", t); Result.failure<Unit>(t) }
+        }) } catch (t: Throwable) { if (t.message?.contains("No root") != true) Registro.scrivi(ctx, "Indice non scritto sul disco", t); Result.failure<Unit>(t) }
         pref(ctx).edit().apply {
             if (esito.isSuccess) { putString("firma|$tree", f); remove("portatile_err|$tree") }
             else putString("portatile_err|$tree", "Non riesco a scrivere su questa unità: tocca «Dai il permesso» e conferma la stessa unità. Se resta l'errore, l'unità è solo in lettura sul telefono (es. formato NTFS): spegni l'interruttore.")
