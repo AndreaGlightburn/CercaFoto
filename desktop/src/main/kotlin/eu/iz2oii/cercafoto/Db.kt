@@ -126,6 +126,9 @@ object Db {
             // impronta del file: riconosce una foto spostata, copiata o rinominata senza rianalizzarla
             runCatching { s.execute("ALTER TABLE foto ADD COLUMN impronta INTEGER DEFAULT 0") }
             s.execute("CREATE INDEX IF NOT EXISTS foto_impronta ON foto(impronta)")
+            // volti indicati «non è questa persona» e volti confermati in una persona (proposte e verifica)
+            s.execute("CREATE TABLE IF NOT EXISTS rifiuto(volto_id INTEGER, persona_id INTEGER, PRIMARY KEY(volto_id, persona_id))")
+            s.execute("CREATE TABLE IF NOT EXISTS confermato(volto_id INTEGER, persona_id INTEGER, PRIMARY KEY(volto_id, persona_id))")
             s.execute("CREATE TABLE IF NOT EXISTS esempio_zona(id INTEGER PRIMARY KEY AUTOINCREMENT, filtro_id INTEGER, foto_id INTEGER, l REAL, t REAL, r REAL, b REAL, giusto INTEGER, vettore BLOB)")
         }
     }
@@ -425,6 +428,75 @@ object Db {
         u("UPDATE persona SET foto = (SELECT COUNT(DISTINCT CASE WHEN f.video_id > 0 THEN -f.video_id ELSE f.id END) FROM volto v JOIN foto f ON f.id = v.foto_id WHERE v.persona_id = persona.id)")
         u("UPDATE persona SET copertina = (SELECT id FROM volto WHERE persona_id = persona.id ORDER BY manuale, area DESC LIMIT 1) WHERE copertina IS NULL OR copertina NOT IN (SELECT id FROM volto WHERE persona_id = persona.id)")
         u("DELETE FROM persona WHERE foto = 0 AND (nome IS NULL OR nome = '')")
+    }
+
+    // ------------------------------------------------------------ proposte e verifica dei volti di una persona
+
+    class Proposta(val voltoId: Long, val fotoId: Long, val percorso: String, val sim: Float, val gruppo: Long, val scartato: Boolean = false)
+    @Volatile var totaleProposte = 0
+
+    private fun proposteDa(sim: Map<Long, Float>, scartati: Set<Long> = emptySet()): List<Proposta> {
+        if (sim.isEmpty()) return emptyList()
+        val out = ArrayList<Proposta>()
+        q("SELECT v.id, v.foto_id, f.percorso, v.persona_id FROM volto v JOIN foto f ON f.id = v.foto_id WHERE v.id IN (${sim.keys.joinToString(",")})") {
+            val id = it.getLong(1); val p = it.getLong(4)
+            out += Proposta(id, it.getLong(2), it.getString(3), sim[id] ?: 0f, p, id in scartati || p == ESCLUSO)
+        }
+        return out
+    }
+
+    /** Volti non assegnati o in gruppi senza nome che somigliano a [personaId], dal più simile */
+    fun proposte(personaId: Long, minimo: Float, massimo: Int, conScartati: Boolean): List<Proposta> {
+        val centro = centri()[personaId] ?: return emptyList()
+        val nominate = HashSet<Long>(); q("SELECT id FROM persona WHERE nome IS NOT NULL AND nome <> ''") { nominate += it.getLong(1) }
+        val rifiutati = HashSet<Long>(); q("SELECT volto_id FROM rifiuto WHERE persona_id = ?", personaId) { rifiutati += it.getLong(1) }
+        val migliori = java.util.PriorityQueue<Pair<Float, Long>>(compareBy { it.first }); var tot = 0
+        q("SELECT id, emb, persona_id FROM volto WHERE emb IS NOT NULL AND persona_id >= ? AND persona_id <> ?", if (conScartati) ESCLUSO else 0L, personaId) {
+            val id = it.getLong(1); val p = it.getLong(3)
+            if (p in nominate || (!conScartati && id in rifiutati)) return@q
+            val s = dot(centro, it.getBytes(2).toFloats())
+            if (s < minimo) return@q
+            tot++; migliori.add(s to id); if (migliori.size > massimo) migliori.poll()
+        }
+        totaleProposte = tot
+        return proposteDa(migliori.associate { it.second to it.first }, rifiutati).sortedByDescending { it.sim }
+    }
+
+    /** Volti di [personaId] che somigliano poco al gruppo (centro dal 70% più coerente), dal meno simile */
+    fun dubbi(personaId: Long, massimo: Float, quanti: Int, ancheConfermati: Boolean): List<Proposta> {
+        val ids = ArrayList<Long>(); val v = ArrayList<FloatArray>()
+        q("SELECT id, emb FROM volto WHERE persona_id = ? AND emb IS NOT NULL", personaId) { ids += it.getLong(1); v += it.getBytes(2).toFloats() }
+        if (v.size < 3) { totaleProposte = 0; return emptyList() }
+        val dim = v[0].size
+        fun centro(scelti: List<Int>): FloatArray { val m = FloatArray(dim); for (i in scelti) if (v[i].size == dim) for (k in 0 until dim) m[k] += v[i][k]; normalizza(m); return m }
+        var c = centro(v.indices.toList())
+        repeat(2) { c = centro(v.indices.sortedByDescending { if (v[it].size == dim) dot(c, v[it]) else -1f }.take(maxOf(2, v.size * 7 / 10))) }
+        val conf = HashSet<Long>(); if (!ancheConfermati) q("SELECT volto_id FROM confermato WHERE persona_id = ?", personaId) { conf += it.getLong(1) }
+        val sospetti = v.indices.filter { ids[it] !in conf && v[it].size == dim }.map { ids[it] to dot(c, v[it]) }.filter { it.second < massimo }.sortedBy { it.second }
+        totaleProposte = sospetti.size
+        return proposteDa(sospetti.take(quanti).toMap()).sortedBy { it.sim }
+    }
+
+    fun rifiuta(voltoId: Long, personaId: Long) = u("INSERT OR IGNORE INTO rifiuto(volto_id, persona_id) VALUES (?, ?)", voltoId, personaId)
+    fun confermaVolti(volti: List<Long>, personaId: Long) = tx { for (x in volti) u("INSERT OR IGNORE INTO confermato(volto_id, persona_id) VALUES (?, ?)", x, personaId) }
+
+    /** Conferma volti proposti in una persona (annulla eventuali scarti precedenti) */
+    fun assegnaVolti(volti: List<Long>, personaId: Long) = tx {
+        for (x in volti) { u("UPDATE volto SET persona_id = ? WHERE id = ?", personaId, x); u("DELETE FROM rifiuto WHERE volto_id = ? AND persona_id = ?", x, personaId) }
+        ricontaInterno()
+    }
+
+    /** Volti che non sono di [daRifiutare]: in [personaId] o in una nuova persona [nuovoNome] */
+    fun spostaVolti(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = tx {
+        val dest = personaId ?: ins("INSERT INTO persona(nome, copertina) VALUES (?, ?)", nuovoNome!!.trim(), volti.first())
+        for (x in volti) { u("UPDATE volto SET persona_id = ? WHERE id = ?", dest, x); rifiuta(x, daRifiutare) }
+        ricontaInterno()
+    }
+
+    /** Toglie volti dalla persona (tornano liberi) e ricorda che non sono suoi */
+    fun togliVolti(volti: List<Long>, personaId: Long) = tx {
+        for (x in volti) { u("UPDATE volto SET persona_id = 0 WHERE id = ? AND persona_id = ?", x, personaId); rifiuta(x, personaId) }
+        ricontaInterno()
     }
 
     // ------------------------------------------------------------ età e attributi

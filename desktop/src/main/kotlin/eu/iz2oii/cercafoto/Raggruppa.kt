@@ -31,6 +31,10 @@ object Raggruppa {
             Db.u("DELETE FROM persona WHERE id NOT IN ($lista)")
             Db.u("UPDATE volto SET persona_id = 0 WHERE persona_id > 0 AND persona_id NOT IN ($lista)")
         }
+        // volti indicati «non è questa persona»: mai rimessi con lei
+        val rifiuti = HashSet<Long>()
+        Db.q("SELECT volto_id, persona_id FROM rifiuto") { rifiuti += it.getLong(1) * 1_000_003L + it.getLong(2) }
+        fun rifiutato(v: Volto, g: Gruppo) = g.personaId > 0 && (v.id * 1_000_003L + g.personaId) in rifiuti
         val gruppi = ArrayList<Gruppo>()
         val perPersona = HashMap<Long, Int>()
         val liberi = ArrayList<Volto>()
@@ -51,14 +55,14 @@ object Raggruppa {
         liberi.sortByDescending { it.area }
         for (v in liberi) {
             var best = -1; var bs = soglia
-            for ((i, g) in gruppi.withIndex()) { val s = dot(v.emb, g.centro); if (s >= bs) { bs = s; best = i } }
+            for ((i, g) in gruppi.withIndex()) { val s = dot(v.emb, g.centro); if (s >= bs && !rifiutato(v, g)) { bs = s; best = i } }
             if (best >= 0) { v.gruppo = best; gruppi[best].aggiungi(v) }
             else { gruppi += Gruppo(0, v.emb.size); v.gruppo = gruppi.size - 1; gruppi.last().aggiungi(v) }
         }
         for (v in liberi) {
             var best = v.gruppo; var bs = dot(v.emb, gruppi[v.gruppo].centro)
             for ((i, g) in gruppi.withIndex()) {
-                if (g.membri.size < 2 || i == v.gruppo) continue
+                if (g.membri.size < 2 || i == v.gruppo || rifiutato(v, g)) continue
                 val s = dot(v.emb, g.centro)
                 if (s > bs + 0.02f && s >= soglia) { bs = s; best = i }
             }

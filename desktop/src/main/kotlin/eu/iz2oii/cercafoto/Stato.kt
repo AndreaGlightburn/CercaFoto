@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Stato dell'app (equivalente del ViewModel Android) */
@@ -214,6 +215,20 @@ object Stato {
     fun nuovaPersonaDaFoto(lista: List<Long>, da: Long, nome: String) = op {
         val id = Db.nuovaPersona(nome); Db.spostaFoto(lista, da, id); messaggio.value = "Creata «${nome.trim()}»"
     }
+
+    // proposte e verifica dei volti di una persona
+    suspend fun proposte(personaId: Long, ampiezza: Float, massimo: Int, conScartati: Boolean) = withContext(Dispatchers.IO) {
+        val alto = (Impostazioni.soglia + 0.1f).coerceAtMost(0.9f)
+        runCatching { Db.proposte(personaId, alto - (alto - 0.2f) * ampiezza, massimo, conScartati) }.getOrDefault(emptyList())
+    }
+    suspend fun dubbi(personaId: Long, rigore: Float, quanti: Int, ancheConfermati: Boolean) = withContext(Dispatchers.IO) {
+        runCatching { Db.dubbi(personaId, (Impostazioni.soglia - 0.05f) + 0.3f * rigore, quanti, ancheConfermati) }.getOrDefault(emptyList())
+    }
+    fun assegnaVolti(volti: List<Long>, personaId: Long) = op { Db.assegnaVolti(volti, personaId) }
+    fun spostaVolti(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = op { Db.spostaVolti(volti, personaId, nuovoNome, daRifiutare) }
+    fun togliVolti(volti: List<Long>, personaId: Long) = op { Db.togliVolti(volti, personaId) }
+    fun confermaVolti(volti: List<Long>, personaId: Long) = scope.launch(Dispatchers.IO) { runCatching { Db.confermaVolti(volti, personaId) } }
+    fun rifiutaVolto(voltoId: Long, personaId: Long) = scope.launch(Dispatchers.IO) { runCatching { Db.rifiuta(voltoId, personaId) } }
 
     fun assegnaVolto(voltoId: Long, personaId: Long, nome: String?) = op {
         Db.assegnaVolto(voltoId, personaId)

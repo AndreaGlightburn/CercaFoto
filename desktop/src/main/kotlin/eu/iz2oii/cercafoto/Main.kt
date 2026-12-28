@@ -815,6 +815,12 @@ fun SchermataPersona(id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit, indietro:
             Spacer(Modifier.width(6.dp))
             OutlinedButton({ Stato.nascondi(p.id, !p.nascosta) }) { Text(if (p.nascosta) "Mostra" else "Nascondi") }
         }
+        var revisione by remember { mutableStateOf<Boolean?>(null) }   // false = proposte, true = verifica
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ revisione = false }) { Text("Trova altre foto di ${p.nome ?: "questa persona"}") }
+            OutlinedButton({ revisione = true }) { Text("Verifica le foto di ${p.nome ?: "questa persona"}") }
+        }
+        revisione?.let { v -> DialogoRevisione(p, v) { revisione = null } }
         if (candidati.isNotEmpty()) {
             Text("Potrebbe essere anche… (clic per unire)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
