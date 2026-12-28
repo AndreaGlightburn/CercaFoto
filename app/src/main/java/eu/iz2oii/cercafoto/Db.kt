@@ -29,7 +29,8 @@ data class FotoIdx(
     val volti: Int,
     val sorriso: Float,
     val testo: String,          // testo letto, normalizzato (minuscolo, senza accenti)
-    val testoOriginale: String,
+    /** non tenuto in memoria (raddoppiava il peso del testo): il visore lo legge dal database con [Db.testoFoto] */
+    val testoOriginale: String = "",
     val persone: Set<Long>,
     val colori: Map<String, Int> = emptyMap(),
     val attr: List<VoltoAttr> = emptyList(),
@@ -466,7 +467,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
                     copie = copie[c.getLong(0)] ?: 0,
                     id = c.getLong(0), data = c.getLong(1), nome = c.getString(2) ?: "",
                     album = u(c.getString(3)), etichette = et, volti = c.getInt(5),
-                    sorriso = c.getFloat(6), testo = norm, testoOriginale = testo,
+                    sorriso = c.getFloat(6), testo = norm,
                     persone = pers[c.getLong(0)] ?: emptySet(),
                     colori = mappa(c.getString(8)),
                     attr = attr[c.getLong(0)] ?: emptyList(),
@@ -1008,6 +1009,9 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         }
         return m
     }
+
+    fun testoFoto(id: Long): String =
+        readableDatabase.rawQuery("SELECT testo FROM foto WHERE id = ?", arrayOf(id.toString())).use { if (it.moveToFirst()) it.getString(0) ?: "" else "" }
 
     fun impostaCerchie(personaId: Long, cerchie: Collection<String>) {
         val v = cerchie.map { it.trim().replace("|", "/") }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }

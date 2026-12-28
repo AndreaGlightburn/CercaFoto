@@ -145,32 +145,38 @@ object Portatile {
                     uidDi[id] = uid; persone += PersonaP(uid, c.getString(1), c.getInt(2) == 1)
                 }
             }
-            val volti = HashMap<Long, MutableList<VoltoP>>()
-            r.rawQuery("SELECT v.foto_id, v.l, v.t, v.r, v.b, v.emb, v.eta, v.maschio, v.capelli, v.abiti, v.persona_id, v.manuale FROM volto v JOIN foto f ON f.id = v.foto_id WHERE f.cartella = ?", arrayOf(tree)).use { c ->
-                while (c.moveToNext()) {
-                    val p = c.getLong(10); val man = c.getInt(11) == 1; val uid = uidDi[p]
-                    if (man && uid == null) continue
-                    volti.getOrPut(c.getLong(0)) { mutableListOf() } += VoltoP(c.getFloat(1), c.getFloat(2), c.getFloat(3), c.getFloat(4),
-                        if (c.isNull(5)) null else c.getBlob(5).toFloats(), if (c.isNull(6)) null else c.getFloat(6), if (c.isNull(7)) null else c.getFloat(7),
-                        c.getString(8), c.getString(9), uid, p == Db.ESCLUSO, man)
-                }
-            }
-            val foto = ArrayList<FotoP>()
-            r.rawQuery("SELECT id, uri, data, etichette, colori, testo, sorriso, manuali, rimosse, IFNULL(impronta, 0) FROM foto WHERE cartella = ? AND video_id = 0 AND IFNULL(copia_di, 0) = 0", arrayOf(tree)).use { c ->
-                while (c.moveToNext()) {
-                    val id = c.getLong(0)
-                    val s = dimensioni[id] ?: continue
-                    val rel = c.getString(1)?.let { relativo(tree, Uri.parse(it)) } ?: continue
-                    foto += FotoP(rel, s, c.getLong(2), Db.decodifica(c.getString(3)), Db.decodifica(c.getString(4)), c.getString(5), c.getFloat(6),
-                        volti[id] ?: emptyList(), null,
-                        c.getString(7)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(), c.getString(8)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(),
-                        c.getLong(9))
+            // foto e volti letti in parallelo, ordinati per foto: ogni foto si scrive e si dimentica (con decine di migliaia
+            // di foto e i vettori dei volti, tenere tutto in memoria esauriva la memoria del telefono)
+            val foto = sequence {
+                r.rawQuery("SELECT v.foto_id, v.l, v.t, v.r, v.b, v.emb, v.eta, v.maschio, v.capelli, v.abiti, v.persona_id, v.manuale FROM volto v JOIN foto f ON f.id = v.foto_id " +
+                    "WHERE f.cartella = ? AND f.video_id = 0 AND IFNULL(f.copia_di, 0) = 0 ORDER BY v.foto_id", arrayOf(tree)).use { cv ->
+                    var haVolto = cv.moveToNext()
+                    r.rawQuery("SELECT id, uri, data, etichette, colori, testo, sorriso, manuali, rimosse, IFNULL(impronta, 0) FROM foto WHERE cartella = ? AND video_id = 0 AND IFNULL(copia_di, 0) = 0 ORDER BY id", arrayOf(tree)).use { c ->
+                        while (c.moveToNext()) {
+                            val id = c.getLong(0)
+                            val volti = ArrayList<VoltoP>()
+                            while (haVolto && cv.getLong(0) < id) haVolto = cv.moveToNext()
+                            while (haVolto && cv.getLong(0) == id) {
+                                val p = cv.getLong(10); val man = cv.getInt(11) == 1; val uid = uidDi[p]
+                                if (!(man && uid == null)) volti += VoltoP(cv.getFloat(1), cv.getFloat(2), cv.getFloat(3), cv.getFloat(4),
+                                    if (cv.isNull(5)) null else cv.getBlob(5).toFloats(), if (cv.isNull(6)) null else cv.getFloat(6), if (cv.isNull(7)) null else cv.getFloat(7),
+                                    cv.getString(8), cv.getString(9), uid, p == Db.ESCLUSO, man)
+                                haVolto = cv.moveToNext()
+                            }
+                            val s = dimensioni[id] ?: continue
+                            val rel = c.getString(1)?.let { relativo(tree, Uri.parse(it)) } ?: continue
+                            yield(FotoP(rel, s, c.getLong(2), Db.decodifica(c.getString(3)), Db.decodifica(c.getString(4)), c.getString(5), c.getFloat(6),
+                                volti, null,
+                                c.getString(7)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(), c.getString(8)?.split(';')?.filter { it.isNotBlank() } ?: emptyList(),
+                                c.getLong(9)))
+                        }
+                    }
                 }
             }
             // prima su un file temporaneo (niente copia intera in memoria), poi sul disco
             val tmp = java.io.File.createTempFile("indice", ".gz", ctx.cacheDir)
             try {
-                tmp.outputStream().buffered(1 shl 16).use { IndicePortatile.scrivi(IndicePortatile.Pacchetto("android", dispositivo(ctx), System.currentTimeMillis(), persone, foto, emptyList()), it) }
+                tmp.outputStream().buffered(1 shl 16).use { IndicePortatile.scriviFlusso("android", dispositivo(ctx), System.currentTimeMillis(), persone, foto, emptyList(), it) }
                 scriviFile(ctx, tree, tmp)
             } finally { tmp.delete() }
         }) } catch (t: Throwable) { if (t.message?.contains("No root") != true) Registro.scrivi(ctx, "Indice non scritto sul disco", t); Result.failure<Unit>(t) }

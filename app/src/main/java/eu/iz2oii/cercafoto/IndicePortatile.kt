@@ -73,17 +73,20 @@ object IndicePortatile {
     // ------------------------------------------------------------ scrittura
 
     /** Formato 2: intestazione, poi una riga per persona, foto e video; chiave in chiaro per trovarle senza leggere il JSON */
-    fun scrivi(p: Pacchetto, out: OutputStream) {
+    fun scrivi(p: Pacchetto, out: OutputStream) = scriviFlusso(p.origine, p.dispositivo, p.creato, p.persone, p.foto.asSequence(), p.video, out)
+
+    /** Come [scrivi], ma le foto arrivano una alla volta (letta, scritta, dimenticata): niente elenco intero in memoria */
+    fun scriviFlusso(origine: String, dispositivo: String, creato: Long, persone: List<PersonaP>, foto: Sequence<FotoP>, video: List<VideoP>, out: OutputStream) {
         GZIPOutputStream(out).bufferedWriter(Charsets.UTF_8).use { w ->
             val h = JSONObject().put("formato", "cercafoto-indice").put("versione", VERSIONE)
-                .put("origine", p.origine).put("dispositivo", p.dispositivo).put("creato", p.creato)
+                .put("origine", origine).put("dispositivo", dispositivo).put("creato", creato)
             w.write("H\t\t$h\n")
-            for (x in p.persone) w.write("P\t\t" + JSONObject().put("uid", x.uid).put("nome", x.nome).put("nascosta", x.nascosta) + "\n")
-            for (f in p.foto) {
+            for (x in persone) w.write("P\t\t" + JSONObject().put("uid", x.uid).put("nome", x.nome).put("nascosta", x.nascosta) + "\n")
+            for (f in foto) {
                 w.write("F\t${chiave(f.p, f.s)}\t${fotoJ(f)}\n")
                 if (f.i != 0L) w.write("I\t${f.i}\t${chiave(f.p, f.s)}\n")   // ignorata dalle versioni precedenti
             }
-            for (v in p.video) w.write("V\t${chiave(v.p, v.s)}\t" + JSONObject().put("p", v.p).put("s", v.s).put("d", v.d).put("durata", v.durata)
+            for (v in video) w.write("V\t${chiave(v.p, v.s)}\t" + JSONObject().put("p", v.p).put("s", v.s).put("d", v.d).put("durata", v.durata)
                 .put("momenti", JSONArray().apply { for (m in v.momenti) put(fotoJ(m.foto).put("t", m.t)) }) + "\n")
         }
     }

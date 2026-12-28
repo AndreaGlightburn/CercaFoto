@@ -607,8 +607,9 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
                 if (f.colori.isNotEmpty())
                     Text("Colori: " + f.colori.entries.sortedByDescending { it.value }.take(4).joinToString(", ") { "${it.key} ${it.value}%" },
                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                if (f.testoOriginale.isNotBlank())
-                    Text("Testo letto: " + f.testoOriginale.take(400).replace('\n', ' '), color = Color.LightGray,
+                val testoLetto by produceState("", f.id, f.testo.isNotEmpty()) { value = if (f.testo.isNotEmpty()) vm.testoFoto(f.id) else "" }
+                if (testoLetto.isNotBlank())
+                    Text("Testo letto: " + testoLetto.take(400).replace('\n', ' '), color = Color.LightGray,
                         style = MaterialTheme.typography.bodySmall)
                 Row {
                     TextButton({

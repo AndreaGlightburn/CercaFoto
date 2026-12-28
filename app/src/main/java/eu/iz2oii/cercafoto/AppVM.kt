@@ -179,6 +179,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     conteggi.value = withContext(Dispatchers.IO) { db.conteggi() }
                     persone.value = withContext(Dispatchers.IO) { db.caricaPersone() }
                     versione.value++
+                    // con molte foto il vecchio elenco e il nuovo non stanno in memoria insieme: il vecchio si libera prima
+                    if (foto.value.size > 20_000) { foto.value = emptyList(); System.gc() }
                     foto.value = withContext(Dispatchers.IO) { db.caricaFoto() }; caricato.value = true
                     nVideo.value = withContext(Dispatchers.IO) { db.contaVideo() }
                     videoInAttesa.value = Impostazioni.videoInAttesa(getApplication())
@@ -323,6 +325,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun confermaVolti(volti: List<Long>, personaId: Long) = viewModelScope.launch(Dispatchers.IO) { runCatching { db.confermaVolti(volti, personaId) } }
     fun togliVolti(volti: List<Long>, personaId: Long) = op { db.togliVolti(volti, personaId) }
     /** foto di una persona lette dal database: per la sua scheda quando l'elenco completo non è (ancora) in memoria */
+    suspend fun testoFoto(id: Long) = withContext(Dispatchers.IO) { runCatching { db.testoFoto(id) }.getOrDefault("") }
     suspend fun fotoDiPersona(id: Long): List<FotoIdx> = withContext(Dispatchers.IO) { runCatching { db.caricaFoto(id) }.getOrDefault(emptyList()) }
     suspend fun statoVolti() = withContext(Dispatchers.IO) { runCatching { db.statoVolti() }.getOrNull() }
     suspend fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int): List<Db.Proposta> = withContext(Dispatchers.IO) {
