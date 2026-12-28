@@ -62,7 +62,7 @@ data class FotoIdx(
     val isVideo get() = video != null
 }
 
-data class Persona(val id: Long, val nome: String?, val foto: Int, val nascosta: Boolean, val coverVolto: Long, val coverFoto: Long, val nascita: String? = null, val sesso: Float? = null)
+data class Persona(val id: Long, val nome: String?, val foto: Int, val nascosta: Boolean, val coverVolto: Long, val coverFoto: Long, val nascita: String? = null, val sesso: Float? = null, val cerchie: List<String> = emptyList())
 
 data class VoltoInfo(val id: Long, val persona: Long, val l: Float, val t: Float, val r: Float, val b: Float, val conVettore: Boolean, val manuale: Boolean)
 
@@ -123,6 +123,8 @@ object Db {
             runCatching { s.execute("ALTER TABLE persona ADD COLUMN sesso REAL") }
             for (col in listOf("data_exif INTEGER DEFAULT 0", "attrver INTEGER DEFAULT 0")) runCatching { s.execute("ALTER TABLE foto ADD COLUMN $col") }
             runCatching { s.execute("ALTER TABLE persona ADD COLUMN nascita TEXT") }
+            // gruppi scelti a mano (Famiglia, Ufficio, un social…), separati da |
+            runCatching { s.execute("ALTER TABLE persona ADD COLUMN cerchie TEXT") }
             // impronta del file: riconosce una foto spostata, copiata o rinominata senza rianalizzarla
             runCatching { s.execute("ALTER TABLE foto ADD COLUMN impronta INTEGER DEFAULT 0") }
             s.execute("CREATE INDEX IF NOT EXISTS foto_impronta ON foto(impronta)")
@@ -374,8 +376,8 @@ object Db {
 
     fun caricaPersone(): List<Persona> {
         val out = ArrayList<Persona>()
-        q("SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, p.nascita, p.sesso FROM persona p LEFT JOIN volto v ON v.id = p.copertina ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC") { r ->
-            out += Persona(r.getLong(1), r.getString(2)?.takeIf { it.isNotBlank() }, r.getInt(3), r.getInt(4) == 1, r.getLong(5), r.getLong(6), r.getString(7)?.takeIf { it.isNotBlank() }, r.floatN(8))
+        q("SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, p.nascita, p.sesso, p.cerchie FROM persona p LEFT JOIN volto v ON v.id = p.copertina ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC") { r ->
+            out += Persona(r.getLong(1), r.getString(2)?.takeIf { it.isNotBlank() }, r.getInt(3), r.getInt(4) == 1, r.getLong(5), r.getLong(6), r.getString(7)?.takeIf { it.isNotBlank() }, r.floatN(8), cerchieDa(r.getString(9)))
         }
         return out
     }
@@ -583,6 +585,24 @@ object Db {
         nuovo
     }
 
+    fun impostaCerchie(personaId: Long, cerchie: Collection<String>) {
+        val v = cerchie.map { it.trim().replace("|", "/") }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }
+        u("UPDATE persona SET cerchie = ? WHERE id = ?", v.takeIf { it.isNotEmpty() }?.joinToString("|"), personaId)
+    }
+    /** rinomina un gruppo in tutte le persone; con [nuovo] null lo toglie a tutti */
+    fun rinominaCerchia(vecchio: String, nuovo: String?) {
+        val righe = ArrayList<Pair<Long, List<String>>>()
+        q("SELECT id, cerchie FROM persona WHERE cerchie IS NOT NULL") { righe += it.getLong(1) to cerchieDa(it.getString(2)) }
+        for ((id, l) in righe) if (vecchio in l) impostaCerchie(id, l.map { if (it == vecchio) nuovo ?: "" else it })
+    }
+    fun membriCerchia(cerchia: String, dentro: Set<Long>, persone: List<Persona>) {
+        for (p in persone) {
+            val ha = cerchia in p.cerchie
+            if (p.id in dentro && !ha) impostaCerchie(p.id, p.cerchie + cerchia)
+            else if (p.id !in dentro && ha) impostaCerchie(p.id, p.cerchie - cerchia)
+        }
+    }
+
     fun impostaSesso(personaId: Long, maschio: Float?) = u("UPDATE persona SET sesso = ? WHERE id = ?", maschio, personaId)
     fun impostaSessoVolto(voltoId: Long, maschio: Float?) = u("UPDATE volto SET sesso = ? WHERE id = ?", maschio, voltoId)
     fun sessoVolto(voltoId: Long): Float? { var r: Float? = null; q("SELECT sesso FROM volto WHERE id = ? AND sesso IS NOT NULL", voltoId) { r = it.getFloat(1) }; return r }
@@ -683,3 +703,6 @@ object Db {
         Percorsi.fotogrammi.listFiles()?.forEach { it.delete() }
     }
 }
+
+
+fun cerchieDa(s: String?): List<String> = s?.split('|')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()

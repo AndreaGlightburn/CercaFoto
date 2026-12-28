@@ -624,6 +624,9 @@ object VistaPersone {
     var tutte by mutableStateOf(false)
     var filtri by mutableStateOf(Filtri())
     var ordine by mutableStateOf(Impostazioni.ordinePersone)
+    /** filtro per gruppo: null = tutti, "" = senza gruppo */
+    var cerchia by mutableStateOf<String?>(null)
+    var divise by mutableStateOf(false)
 }
 
 val ORDINI_PERSONE = listOf(
@@ -665,8 +668,13 @@ fun SchermataPersone(apri: (Long) -> Unit) {
     var menuOrdine by remember { mutableStateOf(false) }
     val profili = remember(foto) { profiliPersone(foto) }
     val q = Testo.normalizza(cerca)
-    val visibili = remember(persone, foto, cerca, conNome, tutte, filtri, v.ordine, profili) {
+    val cerchia = v.cerchia
+    val cerchie = remember(persone) { persone.flatMap { it.cerchie }.groupingBy { it }.eachCount().toSortedMap(String.CASE_INSENSITIVE_ORDER) }
+    var menuCerchie by remember { mutableStateOf(false) }
+    var gestisci by remember { mutableStateOf(false) }
+    val visibili = remember(persone, foto, cerca, conNome, tutte, filtri, v.ordine, profili, cerchia) {
         ordinaPersone(persone.filter { tutte || (!it.nascosta && (it.nome != null || it.foto >= 2)) }
+            .filter { cerchia == null || (if (cerchia.isEmpty()) it.cerchie.isEmpty() else cerchia in it.cerchie) }
             .filter { q.isEmpty() || it.nome?.let { n -> Testo.normalizza(n).contains(q) } == true }
             .filter { conNome == null || (it.nome != null) == conNome }
             .filter { p -> filtri.attivi == 0 || profili[p.id]?.let { filtri.okVolto(it) } == true }, v.ordine, foto, profili)
@@ -679,6 +687,20 @@ fun SchermataPersone(apri: (Long) -> Unit) {
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
             OutlinedTextField(cerca, { v.cerca = it }, Modifier.width(320.dp), singleLine = true, placeholder = { Text("Cerca un nome") }, leadingIcon = { Icon(Icons.Default.Search, null) })
+            Box {
+                FilterChip(cerchia != null || v.divise, { menuCerchie = true },
+                    label = { Text(when { cerchia == null && v.divise -> "Divise per gruppo"; cerchia == null -> "Gruppo: tutti"; cerchia.isEmpty() -> "Senza gruppo"; else -> "Gruppo: $cerchia" }) })
+                DropdownMenu(menuCerchie, { menuCerchie = false }) {
+                    DropdownMenuItem({ Text("Tutte, in un unico elenco") }, { v.cerchia = null; v.divise = false; menuCerchie = false })
+                    DropdownMenuItem({ Text("Tutte, divise per gruppo") }, { v.cerchia = null; v.divise = true; menuCerchie = false })
+                    HorizontalDivider()
+                    for ((c, n) in cerchie) DropdownMenuItem({ Text("$c ($n)") }, { v.cerchia = c; v.divise = false; menuCerchie = false })
+                    DropdownMenuItem({ Text("Senza gruppo") }, { v.cerchia = ""; v.divise = false; menuCerchie = false })
+                    HorizontalDivider()
+                    DropdownMenuItem({ Text("Gestisci gruppi…") }, { gestisci = true; menuCerchie = false })
+                }
+            }
+            if (cerchia != null || v.divise) IconButton({ v.cerchia = null; v.divise = false }) { Icon(Icons.Default.Close, "Togli gruppo") }
             FilterChip(conNome == false, { v.conNome = if (conNome == false) null else false }, label = { Text("Senza nome") })
             FilterChip(conNome == true, { v.conNome = if (conNome == true) null else true }, label = { Text("Con nome") })
             FilterChip(filtri.attivi > 0, { pannello = true }, label = { Text(if (filtri.attivi > 0) descriviFiltri(filtri).joinToString(", ") { it.first } else "Sesso, età, capelli…") })
@@ -698,13 +720,22 @@ fun SchermataPersone(apri: (Long) -> Unit) {
         val statoGriglia = v.griglia
         Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(GridCells.Adaptive(130.dp), Modifier.fillMaxSize().padding(end = 12.dp), state = statoGriglia, contentPadding = PaddingValues(8.dp)) {
-            items(visibili, key = { it.id }) { p ->
+            val scheda: @Composable (Persona) -> Unit = { p ->
                 Column(Modifier.padding(6.dp).clickable { apri(p.id) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     VoltoMini(p, 100.dp)
                     Text(p.nome ?: "Senza nome", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (p.nome != null) FontWeight.Bold else FontWeight.Normal)
                     Text("${p.foto} foto" + if (p.nascosta) " · nascosta" else "", style = MaterialTheme.typography.bodySmall)
                 }
             }
+            if (v.divise && cerchia == null) {
+                val sezioni = cerchie.keys.map { c -> c to visibili.filter { c in it.cerchie } } + ("Senza gruppo" to visibili.filter { it.cerchie.isEmpty() })
+                for ((c, l) in sezioni) if (l.isNotEmpty()) {
+                    item(key = "titolo|$c", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Text("$c · ${l.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp, 14.dp, 8.dp, 2.dp))
+                    }
+                    items(l, key = { "$c|${it.id}" }) { scheda(it) }
+                }
+            } else items(visibili, key = { it.id }) { scheda(it) }
         }
         androidx.compose.foundation.VerticalScrollbar(androidx.compose.foundation.rememberScrollbarAdapter(statoGriglia), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
@@ -712,6 +743,7 @@ fun SchermataPersone(apri: (Long) -> Unit) {
     if (pannello) PannelloFiltri(filtri, conCartelle = false, applica = { v.filtri = it }) { pannello = false }
     if (riorganizza) DialogoRiorganizza { riorganizza = false }
     if (fuoriGruppi) DialogoFuoriGruppi { fuoriGruppi = false }
+    if (gestisci) DialogoGestisciCerchie(persone, cerchie) { gestisci = false }
 }
 
 /** "Controlla aggiornamenti": l'unico punto in cui l'app usa internet, solo su richiesta */
@@ -813,6 +845,10 @@ fun SchermataPersona(id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit, indietro:
             OutlinedButton({ Stato.impostaSesso(p.id, when (p.sesso) { null -> 1f; 1f -> 0f; else -> null }) }) {
                 Text("Sesso: " + when (p.sesso) { null -> "automatico"; 1f -> "uomo"; else -> "donna" })
             }
+            Spacer(Modifier.width(6.dp))
+            var dialogoCerchie by remember { mutableStateOf(false) }
+            OutlinedButton({ dialogoCerchie = true }) { Text(if (p.cerchie.isEmpty()) "Gruppi…" else "Gruppi: " + p.cerchie.joinToString(", "), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (dialogoCerchie) DialogoCerchiePersona(p) { dialogoCerchie = false }
             Spacer(Modifier.width(6.dp))
             OutlinedButton({ unisci = true }) { Text("Unisci a…") }
             Spacer(Modifier.width(6.dp))

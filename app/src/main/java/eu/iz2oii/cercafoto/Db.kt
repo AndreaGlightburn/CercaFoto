@@ -71,6 +71,8 @@ data class Persona(
     val coverUri: Uri,
     val nascita: String? = null,
     val sesso: Float? = null,
+    /** gruppi scelti a mano (Famiglia, Ufficio, un social…): una persona può stare in più gruppi */
+    val cerchie: List<String> = emptyList(),
 )
 
 /** Un volto di una foto, per il visore */
@@ -89,7 +91,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 14) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 15) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -126,7 +128,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 14)
+        onUpgrade(db, 1, 15)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -170,6 +172,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN data_exif INTEGER DEFAULT 0") }
             runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
         }
+        if (o < 15) runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN cerchie TEXT") }
         if (o < 14) {
             // volti confermati a mano in una persona: la verifica dei dubbi non li ripropone
             db.execSQL("CREATE TABLE IF NOT EXISTS confermato(volto_id INTEGER, persona_id INTEGER, PRIMARY KEY(volto_id, persona_id))")
@@ -482,13 +485,14 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
     fun caricaPersone(): List<Persona> {
         val out = ArrayList<Persona>()
         readableDatabase.rawQuery(
-            "SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, v.l, v.t, v.r, v.b, f.uri, p.nascita, p.sesso FROM persona p LEFT JOIN volto v ON v.id = p.copertina LEFT JOIN foto f ON f.id = v.foto_id ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC",
+            "SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, v.l, v.t, v.r, v.b, f.uri, p.nascita, p.sesso, p.cerchie FROM persona p LEFT JOIN volto v ON v.id = p.copertina LEFT JOIN foto f ON f.id = v.foto_id ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC",
             null
         ).use { c ->
             while (c.moveToNext()) out += Persona(
                 c.getLong(0), c.getString(1)?.takeIf { it.isNotBlank() }, c.getInt(2), c.getInt(3) == 1,
                 c.getLong(4), c.getLong(5), c.getFloat(6), c.getFloat(7), c.getFloat(8), c.getFloat(9),
-                uriDi(c.getLong(5), c.getString(10)), c.getString(11)?.takeIf { it.isNotBlank() }, if (c.isNull(12)) null else c.getFloat(12)
+                uriDi(c.getLong(5), c.getString(10)), c.getString(11)?.takeIf { it.isNotBlank() }, if (c.isNull(12)) null else c.getFloat(12),
+                cerchieDa(c.getString(13))
             )
         }
         return out
@@ -1005,6 +1009,35 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         return m
     }
 
+    fun impostaCerchie(personaId: Long, cerchie: Collection<String>) {
+        val v = cerchie.map { it.trim().replace("|", "/") }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }
+        writableDatabase.update("persona", ContentValues().apply { if (v.isEmpty()) putNull("cerchie") else put("cerchie", v.joinToString("|")) }, "id=?", arrayOf(personaId.toString()))
+    }
+    /** rinomina un gruppo in tutte le persone; con [nuovo] null lo toglie a tutti */
+    fun rinominaCerchia(vecchio: String, nuovo: String?) {
+        val db = writableDatabase
+        val righe = ArrayList<Pair<Long, List<String>>>()
+        db.rawQuery("SELECT id, cerchie FROM persona WHERE cerchie IS NOT NULL", null).use { c -> while (c.moveToNext()) righe += c.getLong(0) to cerchieDa(c.getString(1)) }
+        db.beginTransaction()
+        try {
+            for ((id, l) in righe) if (vecchio in l) impostaCerchie(id, l.map { if (it == vecchio) nuovo ?: "" else it })
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    /** mette (o toglie) il gruppo a più persone in un colpo */
+    fun membriCerchia(cerchia: String, dentro: Set<Long>, persone: List<Persona>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (p in persone) {
+                val ha = cerchia in p.cerchie
+                if (p.id in dentro && !ha) impostaCerchie(p.id, p.cerchie + cerchia)
+                else if (p.id !in dentro && ha) impostaCerchie(p.id, p.cerchie - cerchia)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     fun rinomina(id: Long, nome: String) {
         writableDatabase.update("persona", ContentValues().apply { put("nome", nome.trim().ifBlank { null }) }, "id=?", arrayOf(id.toString()))
     }
@@ -1173,3 +1206,6 @@ class MappaCompatta(private val k: Array<String>, private val v: IntArray) : Abs
             override fun iterator() = k.indices.asSequence().map { i -> java.util.AbstractMap.SimpleImmutableEntry(k[i], v[i]) as Map.Entry<String, Int> }.iterator()
         }
 }
+
+
+fun cerchieDa(s: String?): List<String> = s?.split('|')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()

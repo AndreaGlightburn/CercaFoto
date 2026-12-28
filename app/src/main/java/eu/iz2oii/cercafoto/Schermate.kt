@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -984,8 +986,13 @@ fun SchermataPersone(vm: AppVM, apri: (Long) -> Unit) {
     var menuOrdine by remember { mutableStateOf(false) }
     val profili = remember(foto) { profiliPersone(foto) }
     val q = Testo.normalizza(cerca)
-    val visibili = remember(persone, foto, cerca, conNome, tutte, filtri, vm.ordinePersone, profili) {
+    val cerchia = vm.cerchiaPersone
+    val cerchie = remember(persone) { persone.flatMap { it.cerchie }.groupingBy { it }.eachCount().toSortedMap(String.CASE_INSENSITIVE_ORDER) }
+    var menuCerchie by remember { mutableStateOf(false) }
+    var gestisci by remember { mutableStateOf(false) }
+    val visibili = remember(persone, foto, cerca, conNome, tutte, filtri, vm.ordinePersone, profili, cerchia) {
         ordinaPersone(persone.filter { tutte || (!it.nascosta && (it.nome != null || it.foto >= 2)) }
+            .filter { cerchia == null || (if (cerchia.isEmpty()) it.cerchie.isEmpty() else cerchia in it.cerchie) }
             .filter { q.isEmpty() || it.nome?.let { n -> Testo.normalizza(n).contains(q) } == true }
             .filter { conNome == null || (it.nome != null) == conNome }
             .filter { p -> filtri.attivi == 0 || profili[p.id]?.let { filtri.okVolto(it) } == true }, vm.ordinePersone, foto, profili)
@@ -1006,6 +1013,22 @@ fun SchermataPersone(vm: AppVM, apri: (Long) -> Unit) {
                         label = { Text("Ordina: " + (ORDINI_PERSONE.firstOrNull { it.first == vm.ordinePersone }?.second ?: "")) })
                     DropdownMenu(menuOrdine, { menuOrdine = false }) {
                         for ((k, n) in ORDINI_PERSONE) DropdownMenuItem({ Text(n) }, { vm.cambiaOrdinePersone(k); menuOrdine = false })
+                    }
+                }
+            }
+            item {
+                Box {
+                    FilterChip(cerchia != null || vm.divisePerCerchia, { menuCerchie = true },
+                        label = { Text(when { cerchia == null && vm.divisePerCerchia -> "Divise per gruppo"; cerchia == null -> "Gruppo: tutti"; cerchia.isEmpty() -> "Senza gruppo"; else -> cerchia }) },
+                        trailingIcon = { if (cerchia != null || vm.divisePerCerchia) Icon(Icons.Default.Close, "Togli", Modifier.size(16.dp).clickable { vm.cerchiaPersone = null; vm.divisePerCerchia = false }) })
+                    DropdownMenu(menuCerchie, { menuCerchie = false }) {
+                        DropdownMenuItem({ Text("Tutte, in un unico elenco") }, { vm.cerchiaPersone = null; vm.divisePerCerchia = false; menuCerchie = false })
+                        DropdownMenuItem({ Text("Tutte, divise per gruppo") }, { vm.cerchiaPersone = null; vm.divisePerCerchia = true; menuCerchie = false })
+                        HorizontalDivider()
+                        for ((c, n) in cerchie) DropdownMenuItem({ Text("$c ($n)") }, { vm.cerchiaPersone = c; vm.divisePerCerchia = false; menuCerchie = false })
+                        DropdownMenuItem({ Text("Senza gruppo") }, { vm.cerchiaPersone = ""; vm.divisePerCerchia = false; menuCerchie = false })
+                        HorizontalDivider()
+                        DropdownMenuItem({ Text("Gestisci gruppi…") }, { gestisci = true; menuCerchie = false })
                     }
                 }
             }
@@ -1041,21 +1064,33 @@ fun SchermataPersone(vm: AppVM, apri: (Long) -> Unit) {
             Text(if (persone.isEmpty()) "Nessun gruppo ancora: i volti compaiono qui dopo l'indicizzazione." else "Nessun gruppo con questi filtri.",
                 Modifier.padding(16.dp))
         }
-        LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = vm.grigliaPersone, contentPadding = PaddingValues(8.dp)) {
-            items(visibili, key = { it.id }) { p ->
-                Column(
-                    Modifier.padding(6.dp).clickable { apri(p.id) },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    VoltoMini(p, 84.dp)
-                    Text(p.nome ?: "Senza nome", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (p.nome != null) FontWeight.Bold else FontWeight.Normal,
-                        style = MaterialTheme.typography.bodyMedium)
-                    Text("${p.foto} foto" + if (p.nascosta) " · nascosta" else "", style = MaterialTheme.typography.bodySmall)
-                }
+        @Composable
+        fun Scheda(p: Persona) {
+            Column(
+                Modifier.padding(6.dp).clickable { apri(p.id) },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                VoltoMini(p, 84.dp)
+                Text(p.nome ?: "Senza nome", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (p.nome != null) FontWeight.Bold else FontWeight.Normal,
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("${p.foto} foto" + if (p.nascosta) " · nascosta" else "", style = MaterialTheme.typography.bodySmall)
             }
         }
+        LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = vm.grigliaPersone, contentPadding = PaddingValues(8.dp)) {
+            if (vm.divisePerCerchia && cerchia == null) {
+                // una persona in più gruppi compare in ognuno: le chiavi includono il gruppo
+                val sezioni = cerchie.keys.map { c -> c to visibili.filter { c in it.cerchie } } + ("Senza gruppo" to visibili.filter { it.cerchie.isEmpty() })
+                for ((c, l) in sezioni) if (l.isNotEmpty()) {
+                    item(key = "titolo|$c", span = { GridItemSpan(maxLineSpan) }) {
+                        Text("$c · ${l.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp, 12.dp, 8.dp, 2.dp))
+                    }
+                    items(l, key = { "$c|${it.id}" }) { Scheda(it) }
+                }
+            } else items(visibili, key = { it.id }) { Scheda(it) }
+        }
     }
+    if (gestisci) DialogoGestisciCerchie(vm, persone, cerchie) { gestisci = false }
     if (pannello) DialogoFiltriPersona(filtri, { vm.filtriPersone = it }) { pannello = false }
 }
 
@@ -1204,6 +1239,9 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
             OutlinedButton({ vm.impostaSesso(p.id, when (p.sesso) { null -> 1f; 1f -> 0f; else -> null }) }) {
                 Text("Sesso: " + when (p.sesso) { null -> "auto"; 1f -> "uomo"; else -> "donna" })
             }
+            var dialogoCerchie by remember { mutableStateOf(false) }
+            OutlinedButton({ dialogoCerchie = true }) { Text(if (p.cerchie.isEmpty()) "Gruppi…" else "Gruppi: " + p.cerchie.joinToString(", "), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (dialogoCerchie) DialogoCerchiePersona(vm, p) { dialogoCerchie = false }
             OutlinedButton({ dialogoUnisci = true }) { Text("Unisci a…") }
             OutlinedButton({ vm.nascondi(p.id, !p.nascosta) }) { Text(if (p.nascosta) "Mostra" else "Nascondi") }
         }
@@ -2210,4 +2248,95 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
             confirmButton = { TextButton({ vm.spostaProposte(sel.toList(), null, nome, -1L); fatti += sel.size; via(sel); nuova = false }, enabled = nome.isNotBlank() && sel.isNotEmpty()) { Text("Crea e assegna") } },
             dismissButton = { TextButton({ nuova = false }) { Text("Annulla") } })
     }
+}
+
+
+/** Sceglie i gruppi (Famiglia, Ufficio, un social…) di una persona; se ne possono creare di nuovi */
+@Composable
+fun DialogoCerchiePersona(vm: AppVM, p: Persona, chiudi: () -> Unit) {
+    val persone by vm.persone.collectAsStateWithLifecycle()
+    val esistenti = remember(persone) { (persone.flatMap { it.cerchie } + listOf("Famiglia", "Amici", "Lavoro")).distinct().sortedBy { it.lowercase() } }
+    var scelte by remember { mutableStateOf(p.cerchie.toSet()) }
+    var nuova by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = chiudi, title = { Text("Gruppi di ${p.nome ?: "questa persona"}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Una persona può stare in più gruppi.", style = MaterialTheme.typography.bodySmall)
+                for (c in (esistenti + scelte).distinct().sortedBy { it.lowercase() }) Row(Modifier.fillMaxWidth().clickable { scelte = if (c in scelte) scelte - c else scelte + c }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(c in scelte, { scelte = if (it) scelte + c else scelte - c }); Text(c)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(nuova, { nuova = it }, Modifier.weight(1f), singleLine = true, label = { Text("Nuovo gruppo") }, placeholder = { Text("es. Ufficio, Facebook") })
+                    TextButton({ scelte = scelte + nuova.trim(); nuova = "" }, enabled = nuova.isNotBlank()) { Text("Aggiungi") }
+                }
+            }
+        },
+        confirmButton = { TextButton({ vm.impostaCerchie(p.id, scelte + listOfNotNull(nuova.trim().takeIf { it.isNotEmpty() })); chiudi() }) { Text("Salva") } },
+        dismissButton = { TextButton(chiudi) { Text("Annulla") } })
+}
+
+/** Elenco dei gruppi: rinomina, elimina, e scelta dei membri in blocco */
+@Composable
+fun DialogoGestisciCerchie(vm: AppVM, persone: List<Persona>, cerchie: Map<String, Int>, chiudi: () -> Unit) {
+    var membri by remember { mutableStateOf<String?>(null) }
+    var rinomina by remember { mutableStateOf<String?>(null) }
+    var elimina by remember { mutableStateOf<String?>(null) }
+    var nuova by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = chiudi, title = { Text("Gruppi di persone") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (cerchie.isEmpty()) Text("Nessun gruppo ancora. Creane uno qui sotto e scegli chi ne fa parte, oppure apri una persona e tocca «Gruppi…».", style = MaterialTheme.typography.bodySmall)
+                for ((c, n) in cerchie) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("$c ($n)", Modifier.weight(1f).clickable { membri = c }.padding(vertical = 8.dp))
+                    IconButton({ rinomina = c }) { Icon(Icons.Default.Edit, "Rinomina") }
+                    IconButton({ elimina = c }) { Icon(Icons.Default.Delete, "Elimina") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(nuova, { nuova = it }, Modifier.weight(1f), singleLine = true, label = { Text("Nuovo gruppo") })
+                    TextButton({ membri = nuova.trim().replace("|", "/"); nuova = "" }, enabled = nuova.isNotBlank()) { Text("Scegli chi…") }
+                }
+                Text("Tocca un gruppo per scegliere chi ne fa parte.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(chiudi) { Text("Chiudi") } })
+    membri?.let { c -> DialogoMembriCerchia(vm, c, persone) { membri = null } }
+    rinomina?.let { c ->
+        var n by remember(c) { mutableStateOf(c) }
+        AlertDialog(onDismissRequest = { rinomina = null }, title = { Text("Rinomina gruppo") },
+            text = { OutlinedTextField(n, { n = it }, singleLine = true) },
+            confirmButton = { TextButton({ vm.rinominaCerchia(c, n.trim()); if (vm.cerchiaPersone == c) vm.cerchiaPersone = n.trim(); rinomina = null }, enabled = n.isNotBlank()) { Text("Rinomina") } },
+            dismissButton = { TextButton({ rinomina = null }) { Text("Annulla") } })
+    }
+    elimina?.let { c ->
+        AlertDialog(onDismissRequest = { elimina = null }, title = { Text("Eliminare il gruppo «$c»?") },
+            text = { Text("Le persone restano: viene tolta solo l'etichetta del gruppo.") },
+            confirmButton = { TextButton({ vm.rinominaCerchia(c, null); if (vm.cerchiaPersone == c) vm.cerchiaPersone = null; elimina = null }) { Text("Elimina") } },
+            dismissButton = { TextButton({ elimina = null }) { Text("Annulla") } })
+    }
+}
+
+@Composable
+fun DialogoMembriCerchia(vm: AppVM, cerchia: String, persone: List<Persona>, chiudi: () -> Unit) {
+    val candidati = remember(persone) { persone.filter { it.nome != null }.sortedBy { it.nome!!.lowercase() } }
+    var dentro by remember(cerchia) { mutableStateOf(candidati.filter { cerchia in it.cerchie }.map { it.id }.toSet()) }
+    var cerca by remember { mutableStateOf("") }
+    val q = Testo.normalizza(cerca)
+    AlertDialog(onDismissRequest = chiudi, title = { Text("Chi è in «$cerchia»? (${dentro.size})") },
+        text = {
+            Column {
+                OutlinedTextField(cerca, { cerca = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Cerca un nome") }, leadingIcon = { Icon(Icons.Default.Search, null) })
+                if (candidati.isEmpty()) Text("Servono persone con un nome.", Modifier.padding(8.dp))
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(candidati.filter { q.isEmpty() || Testo.normalizza(it.nome!!).contains(q) }, key = { it.id }) { p ->
+                        Row(Modifier.fillMaxWidth().clickable { dentro = if (p.id in dentro) dentro - p.id else dentro + p.id }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(p.id in dentro, { dentro = if (it) dentro + p.id else dentro - p.id })
+                            VoltoMini(p, 36.dp)
+                            Text("  ${p.nome}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ vm.membriCerchia(cerchia, dentro); chiudi() }) { Text("Salva") } },
+        dismissButton = { TextButton(chiudi) { Text("Annulla") } })
 }

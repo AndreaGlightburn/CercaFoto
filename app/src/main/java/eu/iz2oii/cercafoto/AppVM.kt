@@ -35,6 +35,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var cercaPersone by androidx.compose.runtime.mutableStateOf("")
     var conNomePersone by androidx.compose.runtime.mutableStateOf<Boolean?>(null)
     var tuttePersone by androidx.compose.runtime.mutableStateOf(false)
+    /** filtro per gruppo: null = tutti, "" = senza gruppo */
+    var cerchiaPersone by androidx.compose.runtime.mutableStateOf<String?>(null)
+    var divisePerCerchia by androidx.compose.runtime.mutableStateOf(false)
     var filtriPersone by androidx.compose.runtime.mutableStateOf(Filtri())
     var ordinePersone by androidx.compose.runtime.mutableStateOf(
         app.getSharedPreferences("impostazioni", android.content.Context.MODE_PRIVATE).getString("ordine_persone", "predefinito") ?: "predefinito")
@@ -200,6 +203,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
     fun impostaSesso(id: Long, maschio: Float?) = op { db.impostaSesso(id, maschio) }
+    fun impostaCerchie(id: Long, cerchie: Collection<String>) = op { db.impostaCerchie(id, cerchie) }
+    fun rinominaCerchia(vecchio: String, nuovo: String?) = op { db.rinominaCerchia(vecchio, nuovo) }
+    fun membriCerchia(cerchia: String, dentro: Set<Long>) { val l = persone.value; op { db.membriCerchia(cerchia, dentro, l) } }
     fun impostaCopertina(personaId: Long, voltoId: Long) = op { db.impostaCopertina(personaId, voltoId) }
     fun copertinaDaFoto(personaId: Long, fotoId: Long) = op { db.copertinaDaFoto(personaId, fotoId) }
     fun impostaSessoVolto(voltoId: Long, maschio: Float?) = op { db.impostaSessoVolto(voltoId, maschio) }
