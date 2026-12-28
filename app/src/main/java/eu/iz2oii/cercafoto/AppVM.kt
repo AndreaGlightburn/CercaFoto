@@ -51,6 +51,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     val foto = MutableStateFlow<List<FotoIdx>>(emptyList())
     val persone = MutableStateFlow<List<Persona>>(emptyList())
+    /** cresce a ogni modifica del database: la scheda di una persona rilegge le sue foto */
+    val versione = MutableStateFlow(0)
     val conteggi = MutableStateFlow(Triple(0, 0, 0))
     val query = MutableStateFlow("")
     val avanzamento = MutableStateFlow(Avanzamento(false, "", 0, 0))
@@ -176,12 +178,15 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     // prima i numeri e le persone (veloci), poi l'elenco completo delle foto (lento con molte foto)
                     conteggi.value = withContext(Dispatchers.IO) { db.conteggi() }
                     persone.value = withContext(Dispatchers.IO) { db.caricaPersone() }
+                    versione.value++
                     foto.value = withContext(Dispatchers.IO) { db.caricaFoto() }; caricato.value = true
                     nVideo.value = withContext(Dispatchers.IO) { db.contaVideo() }
                     videoInAttesa.value = Impostazioni.videoInAttesa(getApplication())
                 } while (ricaricaAncora)
             } catch (e: OutOfMemoryError) {
                 Registro.scrivi(getApplication(), "Memoria insufficiente caricando l'elenco delle foto", e)
+                // meglio nessun elenco che uno vecchio: le schede delle persone leggono dal database
+                foto.value = emptyList()
             } finally { ricaricaInCorso = false }
         }
     }

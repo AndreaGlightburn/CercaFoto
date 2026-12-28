@@ -132,7 +132,9 @@ object Stato {
             vettori = Db.vettoriClip()
             zoneM = if (Impostazioni.zone) Db.zone() else emptyMap()
             filtriUtente.value = FiltriUtente.tutti()
-            foto.value = Db.caricaFoto(); persone.value = Db.caricaPersone(); conteggi.value = Db.conteggi(); nVideo.value = Db.contaVideo()
+            // prima persone e numeri: se l'elenco foto fallisce, i conteggi restano giusti e l'errore si vede
+            runCatching { persone.value = Db.caricaPersone(); conteggi.value = Db.conteggi(); nVideo.value = Db.contaVideo() }
+            runCatching { foto.value = Db.caricaFoto() }.onFailure { messaggio.value = "Errore ricaricando le foto: ${it.message}"; Registro.scrivi("Ricarica elenco foto", it) }
         }
     }
 

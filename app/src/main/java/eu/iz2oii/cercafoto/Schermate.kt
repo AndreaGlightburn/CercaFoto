@@ -1209,8 +1209,11 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
     if (p == null) { LaunchedEffect(Unit) { indietro() }; return }
     // se l'elenco completo non è in memoria (app appena riaperta, memoria liberata) le sue foto si leggono dal database
     val proprie = remember(foto, id) { foto.filter { id in it.persone } }
-    val daDb by produceState<List<FotoIdx>?>(null, id, proprie.isEmpty(), p?.foto) { value = if (proprie.isEmpty()) vm.fotoDiPersona(id) else null }
-    val sue = remember(proprie, daDb) { vm.comprimiVideo(proprie.ifEmpty { daDb ?: emptyList() }) }
+    // le sue foto si rileggono sempre dal database dopo ogni modifica: l'elenco completo in memoria può essere
+    // ancora in ricaricamento (o vecchio) subito dopo uno spostamento, e la persona sembrerebbe senza le foto nuove
+    val versione by vm.versione.collectAsStateWithLifecycle()
+    val daDb by produceState<List<FotoIdx>?>(null, id, versione, p.foto) { value = vm.fotoDiPersona(id) }
+    val sue = remember(proprie, daDb) { vm.comprimiVideo(daDb ?: proprie) }
     var dialogoNome by remember { mutableStateOf(false) }
     var dialogoUnisci by remember { mutableStateOf(false) }
     var unisciIn by remember { mutableStateOf<Persona?>(null) }
