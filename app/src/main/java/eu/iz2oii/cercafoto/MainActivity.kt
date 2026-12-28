@@ -63,6 +63,16 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    /** Android chiede memoria: si svuotano le cache; se l'app non è in vista anche l'elenco delle foto (si ricarica al ritorno) */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!GestoreMemoria.daLiberare(level)) return
+        runCatching {
+            androidx.lifecycle.ViewModelProvider(this)[AppVM::class.java]
+                .liberaMemoria(ancheElenco = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        }
+    }
 }
 
 enum class Scheda { CERCA, PERSONE, INDICE }

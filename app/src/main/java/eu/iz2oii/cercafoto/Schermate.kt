@@ -876,6 +876,7 @@ fun DialogoEtichette(f: FotoIdx, chiudi: () -> Unit, salva: (List<String>, Set<S
 // ---------------------------------------------------------------- PERSONE
 
 private object CacheVolti { val lru = LruCache<Long, ImageBitmap>(300) }
+fun svuotaCacheVolti() = CacheVolti.lru.evictAll()
 
 /**
  * Miniatura del volto: prima dall'archivio dell'app (resta visibile anche con il disco scollegato), altrimenti
@@ -1622,6 +1623,7 @@ fun SchermataIndice(vm: AppVM, chiediPermessi: () -> Unit) {
 
         CardDoppioni(vm)
 
+        CardMemoria(vm)
         CardSpazio()
 
         CardErrori(av.attivo)
@@ -2343,4 +2345,50 @@ fun DialogoMembriCerchia(vm: AppVM, cerchia: String, persone: List<Persona>, chi
         },
         confirmButton = { TextButton({ vm.membriCerchia(cerchia, dentro); chiudi() }) { Text("Salva") } },
         dismissButton = { TextButton(chiudi) { Text("Annulla") } })
+}
+
+
+/** Gestore della memoria: quanta ne usa l'app, come carica l'elenco delle foto, pulsante per liberarla */
+@Composable
+private fun CardMemoria(vm: AppVM) {
+    val ctx = LocalContext.current
+    val foto by vm.foto.collectAsStateWithLifecycle()
+    val conteggi by vm.conteggi.collectAsStateWithLifecycle()
+    val leggero by vm.elencoLeggero.collectAsStateWithLifecycle()
+    var stato by remember { mutableStateOf(GestoreMemoria.stato()) }
+    var modo by remember { mutableStateOf(GestoreMemoria.modo(ctx)) }
+    var problema by remember { mutableLongStateOf(GestoreMemoria.ultimoProblema(ctx)) }
+    LaunchedEffect(Unit) { while (true) { stato = GestoreMemoria.stato(); kotlinx.coroutines.delay(2000) } }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Memoria", fontWeight = FontWeight.Bold)
+            Text("In uso ${stato.usataMb} MB di ${stato.massimaMb} MB concessi da Android", style = MaterialTheme.typography.bodySmall)
+            LinearProgressIndicator(progress = { stato.quota.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                color = if (stato.quota > 0.85f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            val n = conteggi.first
+            Text(
+                (if (foto.isEmpty()) "Elenco delle foto non in memoria (si carica quando serve)." else "Elenco in memoria: ${foto.size} voci, " +
+                    (if (leggero) "leggero" else "completo") + " (circa ${GestoreMemoria.stimaMb(foto.size, leggero)} MB).") +
+                    " Completo servirebbe circa ${GestoreMemoria.stimaMb(n, false)} MB, leggero circa ${GestoreMemoria.stimaMb(n, true)} MB.",
+                style = MaterialTheme.typography.bodySmall)
+            Text("Caricamento dell'elenco", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((k, t) in listOf(GestoreMemoria.AUTO to "Automatico", GestoreMemoria.LEGGERO to "Leggero", GestoreMemoria.COMPLETO to "Completo"))
+                    FilterChip(modo == k, { modo = k; vm.cambiaModoMemoria(k) }, label = { Text(t) })
+            }
+            Text(when (modo) {
+                GestoreMemoria.LEGGERO -> "Del testo letto nelle foto resta in memoria solo l'inizio: la ricerca di una scritta guarda nel database (un po' più lenta). Tutto il resto è uguale."
+                GestoreMemoria.COMPLETO -> "Tutto in memoria: ricerca più veloce, ma con molte foto l'app può chiudersi per memoria esaurita."
+                else -> "Sceglie da solo: completo se c'è memoria in abbondanza, altrimenti leggero. Dopo un esaurimento di memoria resta leggero per 30 giorni."
+            }, style = MaterialTheme.typography.bodySmall)
+            if (problema > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Ultimo esaurimento di memoria: " + java.text.SimpleDateFormat("d/M/yyyy HH:mm", java.util.Locale.ITALY).format(java.util.Date(problema)),
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                TextButton({ GestoreMemoria.azzeraProblemi(ctx); problema = 0 }) { Text("Dimentica") }
+            }
+            OutlinedButton({ vm.liberaMemoria(); stato = GestoreMemoria.stato() }, Modifier.padding(top = 4.dp)) { Text("Libera memoria ora") }
+            Text("Svuota le immagini tenute in memoria (si ricaricano quando servono). Quando l'app va in secondo piano o Android chiede memoria lo fa da sola.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }

@@ -53,6 +53,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     val persone = MutableStateFlow<List<Persona>>(emptyList())
     /** cresce a ogni modifica del database: la scheda di una persona rilegge le sue foto */
     val versione = MutableStateFlow(0)
+    /** l'elenco attuale è stato caricato in modalità leggera (vedi [GestoreMemoria]) */
+    val elencoLeggero = MutableStateFlow(false)
+    private val cacheTesto = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Set<Long>>(16, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Set<Long>>?) = size > 30
+    })
     val conteggi = MutableStateFlow(Triple(0, 0, 0))
     val query = MutableStateFlow("")
     val avanzamento = MutableStateFlow(Avanzamento(false, "", 0, 0))
@@ -158,6 +163,21 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     // per lasciare la memoria all'analisi, e non si ricarica finché non torni nell'app
     private var inPrimo = true
     private var daRicaricare = false
+    /** svuota le cache d'immagini in memoria (si ricreano quando servono) */
+    fun liberaCache() {
+        val ctx = getApplication<Application>()
+        runCatching { coil.Coil.imageLoader(ctx).memoryCache?.clear() }
+        runCatching { svuotaCacheVolti() }
+        cacheTesto.clear()
+    }
+    /** «Libera memoria ora» o richiesta di Android: cache e, se l'app non è in vista, anche l'elenco */
+    fun liberaMemoria(ancheElenco: Boolean = false) {
+        liberaCache()
+        if (ancheElenco && foto.value.isNotEmpty()) { foto.value = emptyList(); daRicaricare = true }
+        System.gc()
+    }
+    fun cambiaModoMemoria(m: String) { GestoreMemoria.setModo(getApplication(), m); ricarica() }
+
     fun inSecondoPiano() {
         inPrimo = false
         if (foto.value.size > 20_000) { foto.value = emptyList(); daRicaricare = true }
@@ -181,7 +201,20 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     versione.value++
                     // con molte foto il vecchio elenco e il nuovo non stanno in memoria insieme: il vecchio si libera prima
                     if (foto.value.size > 20_000) { foto.value = emptyList(); System.gc() }
-                    foto.value = withContext(Dispatchers.IO) { db.caricaFoto() }; caricato.value = true
+                    val ctx = getApplication<Application>()
+                    var leggero = GestoreMemoria.leggero(ctx, conteggi.value.first)
+                    val l = try { withContext(Dispatchers.IO) { db.caricaFoto(leggero = leggero) } } catch (e: OutOfMemoryError) {
+                        // memoria finita: si annota (l'automatico resterà leggero) e si riprova subito in leggero
+                        GestoreMemoria.segnaProblema(ctx)
+                        if (leggero) throw e
+                        Registro.scrivi(ctx, "Memoria insufficiente per l'elenco completo: passo al caricamento leggero", e)
+                        leggero = true; liberaCache(); System.gc()
+                        withContext(Dispatchers.IO) { db.caricaFoto(leggero = true) }
+                    }
+                    cacheTesto.clear()
+                    Ricerca.testoEsterno = if (leggero) { t -> cacheTesto[t] ?: runCatching { db.idConTesto(t) }.getOrDefault(emptySet()).also { cacheTesto[t] = it } } else null
+                    elencoLeggero.value = leggero
+                    foto.value = l; caricato.value = true
                     nVideo.value = withContext(Dispatchers.IO) { db.contaVideo() }
                     videoInAttesa.value = Impostazioni.videoInAttesa(getApplication())
                 } while (ricaricaAncora)

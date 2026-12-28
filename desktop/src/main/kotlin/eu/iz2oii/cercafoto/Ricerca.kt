@@ -106,7 +106,14 @@ object Ricerca {
         return c.get(Calendar.YEAR) to c.get(Calendar.MONTH)
     }
 
+    /**
+     * Ricerca del testo letto fuori dalla memoria (modalità leggera del telefono: in memoria resta solo l'inizio del testo).
+     * Dato un termine restituisce gli id delle foto che lo contengono; null = non usata.
+     */
+    @Volatile var testoEsterno: ((String) -> Set<Long>)? = null
+
     private fun conTesto(f: FotoIdx, t: String) = t.length >= 3 && (f.testo.contains(t) || f.testoManuali.contains(t) ||
+        testoEsterno?.invoke(t)?.contains(f.id) == true ||
         Testo.normalizza(f.nome).contains(t) || Testo.normalizza(f.album).contains(t) || Testo.normalizza(f.fotocamera).contains(t))
 
     /** minuscole e senza accenti, ma con punteggiatura e separatori (per nomi di file e cartelle) */

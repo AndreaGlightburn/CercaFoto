@@ -398,7 +398,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
     }
 
     /** [soloPersona]: solo le foto di quella persona (per la sua scheda, senza caricare tutto l'elenco) */
-    fun caricaFoto(soloPersona: Long? = null): List<FotoIdx> {
+    /** [leggero]: del testo letto resta in memoria solo l'inizio (il resto si cerca nel database, vedi [idConTesto]) */
+    fun caricaFoto(soloPersona: Long? = null, leggero: Boolean = false): List<FotoIdx> {
         val db = readableDatabase
         val filtro = if (soloPersona == null) "" else " AND f.id IN (SELECT foto_id FROM volto WHERE persona_id = $soloPersona)"
         val pers = HashMap<Long, MutableSet<Long>>()
@@ -461,8 +462,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             while (c.moveToNext()) {
                 val rimosse = c.getString(12)?.takeIf { it.isNotBlank() }?.split(';')?.filter { it.isNotBlank() }?.map { u(it) }?.toSet() ?: emptySet()
                 val et = mappa(c.getString(4), rimosse)
-                val testo = c.getString(7) ?: ""
-                val norm = if (testo.isEmpty()) "" else Testo.normalizza(testo).let { if (it == testo) testo else it }
+                val testo = (c.getString(7) ?: "").let { if (leggero && it.length > 200) it.substring(0, 200) else it }
+                val norm = if (testo.isEmpty()) "" else Testo.normalizza(testo).let { if (leggero && it.length > 80) it.substring(0, 80) else it }.let { if (it == testo) testo else it }
                 out += FotoIdx(
                     copie = copie[c.getLong(0)] ?: 0,
                     id = c.getLong(0), data = c.getLong(1), nome = c.getString(2) ?: "",
@@ -1008,6 +1009,14 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             while (c.moveToNext()) m.getOrPut(c.getLong(0)) { mutableListOf() }.add(c.getBlob(1).toFloats())
         }
         return m
+    }
+
+    /** foto il cui testo letto contiene [t] (già minuscolo e senza accenti; LIKE ignora maiuscole) */
+    fun idConTesto(t: String): Set<Long> {
+        val out = HashSet<Long>()
+        val esc = t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        readableDatabase.rawQuery("SELECT id FROM foto WHERE testo LIKE ? ESCAPE '\\'", arrayOf("%$esc%")).use { c -> while (c.moveToNext()) out += c.getLong(0) }
+        return out
     }
 
     fun testoFoto(id: Long): String =
