@@ -89,7 +89,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 13) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 14) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -126,7 +126,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 13)
+        onUpgrade(db, 1, 14)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -169,6 +169,10 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             for (col in listOf("eta_min REAL", "eta_max REAL", "capo TEXT")) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN $col") }
             runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN data_exif INTEGER DEFAULT 0") }
             runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
+        }
+        if (o < 14) {
+            // volti confermati a mano in una persona: la verifica dei dubbi non li ripropone
+            db.execSQL("CREATE TABLE IF NOT EXISTS confermato(volto_id INTEGER, persona_id INTEGER, PRIMARY KEY(volto_id, persona_id))")
         }
         if (o < 13) {
             // impronta del file (dimensione + inizio + fine): riconosce una foto spostata o copiata altrove senza rianalizzarla
@@ -703,6 +707,68 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
                 c.getLong(0) in rifiutati || c.getLong(7) == ESCLUSO)
         }
         return out.sortedByDescending { it.sim }
+    }
+
+    /**
+     * Volti di [personaId] che somigliano poco al resto del gruppo (aggiunte sbagliate, raggruppamento troppo largo),
+     * dal meno simile. Il centro si calcola tenendo solo il 70% dei volti più coerenti, così gli intrusi non lo spostano.
+     * [massimo]: somiglianza oltre la quale un volto non è più considerato dubbio.
+     */
+    fun dubbi(personaId: Long, massimo: Float, quanti: Int = 80, ancheConfermati: Boolean = false): List<Proposta> {
+        val ids = ArrayList<Long>(); val vett = ArrayList<FloatArray>()
+        readableDatabase.rawQuery("SELECT id, emb FROM volto WHERE persona_id = ? AND emb IS NOT NULL", arrayOf(personaId.toString())).use { c ->
+            while (c.moveToNext()) { ids += c.getLong(0); vett += c.getBlob(1).toFloats() }
+        }
+        if (vett.size < 3) { totaleProposte = 0; return emptyList() }
+        val dim = vett[0].size
+        fun centro(scelti: List<Int>): FloatArray {
+            val m = FloatArray(dim)
+            for (i in scelti) { val v = vett[i]; if (v.size == dim) for (k in 0 until dim) m[k] += v[k] }
+            var n = 0f; for (x in m) n += x * x
+            val inv = if (n > 0f) 1f / kotlin.math.sqrt(n) else 0f
+            for (k in 0 until dim) m[k] *= inv
+            return m
+        }
+        var c = centro(vett.indices.toList())
+        repeat(2) {
+            val ordine = vett.indices.sortedByDescending { if (vett[it].size == dim) dot(c, vett[it]) else -1f }
+            c = centro(ordine.take(maxOf(2, vett.size * 7 / 10)))
+        }
+        val confermati = HashSet<Long>()
+        if (!ancheConfermati) readableDatabase.rawQuery("SELECT volto_id FROM confermato WHERE persona_id = ?", arrayOf(personaId.toString())).use { q ->
+            while (q.moveToNext()) confermati += q.getLong(0)
+        }
+        val sospetti = vett.indices.filter { ids[it] !in confermati && vett[it].size == dim }.map { ids[it] to dot(c, vett[it]) }
+            .filter { it.second < massimo }.sortedBy { it.second }
+        totaleProposte = sospetti.size
+        val scelti = sospetti.take(quanti)
+        if (scelti.isEmpty()) return emptyList()
+        val sim = scelti.toMap()
+        val out = ArrayList<Proposta>()
+        readableDatabase.rawQuery("SELECT v.id, v.foto_id, f.uri, v.l, v.t, v.r, v.b FROM volto v JOIN foto f ON f.id = v.foto_id WHERE v.id IN (${sim.keys.joinToString(",")})", null).use { q ->
+            while (q.moveToNext()) out += Proposta(q.getLong(0), q.getLong(1), uriDi(q.getLong(1), q.getString(2)),
+                q.getFloat(3), q.getFloat(4), q.getFloat(5), q.getFloat(6), sim[q.getLong(0)] ?: 0f, personaId)
+        }
+        return out.sortedBy { it.sim }
+    }
+
+    fun confermaVolti(volti: List<Long>, personaId: Long) {
+        val db = writableDatabase
+        for (v in volti) db.execSQL("INSERT OR IGNORE INTO confermato(volto_id, persona_id) VALUES (?, ?)", arrayOf(v, personaId))
+    }
+
+    /** Toglie i volti dalla persona (tornano liberi) e ricorda che non sono suoi */
+    fun togliVolti(volti: List<Long>, personaId: Long) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (v in volti) {
+                db.execSQL("UPDATE volto SET persona_id = 0 WHERE id = ? AND persona_id = ?", arrayOf(v, personaId))
+                db.execSQL("INSERT OR IGNORE INTO rifiuto(volto_id, persona_id) VALUES (?, ?)", arrayOf(v, personaId))
+            }
+            ricontaInterno(db)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     fun rifiuta(voltoId: Long, personaId: Long) {

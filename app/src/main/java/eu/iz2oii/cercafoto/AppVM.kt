@@ -304,6 +304,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         l.sortedWith(compareByDescending<Db.Proposta> { it.raggiungibile }.thenByDescending { it.sim })
     }
     val totaleProposte get() = db.totaleProposte
+    /** [rigore] 0 = solo i volti molto diversi dal gruppo … 1 = anche quelli abbastanza simili */
+    suspend fun dubbi(personaId: Long, rigore: Float, quanti: Int, ancheConfermati: Boolean): List<Db.Proposta> = withContext(Dispatchers.IO) {
+        val s = Impostazioni.soglia(getApplication())
+        runCatching { db.dubbi(personaId, (s - 0.05f) + 0.3f * rigore, quanti, ancheConfermati) }.getOrDefault(emptyList())
+    }
+    fun confermaVolti(volti: List<Long>, personaId: Long) = viewModelScope.launch(Dispatchers.IO) { runCatching { db.confermaVolti(volti, personaId) } }
+    fun togliVolti(volti: List<Long>, personaId: Long) = op { db.togliVolti(volti, personaId) }
     /** foto di una persona lette dal database: per la sua scheda quando l'elenco completo non è (ancora) in memoria */
     suspend fun fotoDiPersona(id: Long): List<FotoIdx> = withContext(Dispatchers.IO) { runCatching { db.caricaFoto(id) }.getOrDefault(emptyList()) }
     suspend fun statoVolti() = withContext(Dispatchers.IO) { runCatching { db.statoVolti() }.getOrNull() }
