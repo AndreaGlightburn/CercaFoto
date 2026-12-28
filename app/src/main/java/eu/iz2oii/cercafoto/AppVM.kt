@@ -314,6 +314,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     /** foto di una persona lette dal database: per la sua scheda quando l'elenco completo non è (ancora) in memoria */
     suspend fun fotoDiPersona(id: Long): List<FotoIdx> = withContext(Dispatchers.IO) { runCatching { db.caricaFoto(id) }.getOrDefault(emptyList()) }
     suspend fun statoVolti() = withContext(Dispatchers.IO) { runCatching { db.statoVolti() }.getOrNull() }
+    suspend fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int): List<Db.Proposta> = withContext(Dispatchers.IO) {
+        runCatching { db.fuoriGruppi(tipi, rif, quanti) }.getOrDefault(emptyList())
+    }
     fun confermaProposte(volti: List<Long>, personaId: Long) = op { db.assegnaVolti(volti, personaId) }
     fun spostaProposte(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = op {
         db.spostaProposte(volti, personaId, nuovoNome, daRifiutare)

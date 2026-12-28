@@ -477,6 +477,29 @@ object Db {
         return proposteDa(sospetti.take(quanti).toMap()).sortedBy { it.sim }
     }
 
+    /** Volti fuori dai gruppi: [tipi] 0 = mai raggruppati, 1 = tolti a mano, 2 = soli in un gruppo; per somiglianza a [rif] o dal più grande */
+    fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int): List<Proposta> {
+        val cond = ArrayList<String>()
+        if (0 in tipi) cond += "v.persona_id = 0"
+        if (1 in tipi) cond += "v.persona_id = $ESCLUSO"
+        if (2 in tipi) cond += "v.persona_id IN (SELECT id FROM persona WHERE foto <= 1 AND (nome IS NULL OR nome = ''))"
+        if (cond.isEmpty()) { totaleProposte = 0; return emptyList() }
+        val dove = "(" + cond.joinToString(" OR ") + ") AND v.emb IS NOT NULL"
+        var centro: FloatArray? = null
+        if (rif != null) q("SELECT emb FROM volto WHERE id = ? AND emb IS NOT NULL", rif) { centro = it.getBytes(1).toFloats() }
+        val c = centro
+        if (c == null) {
+            var n = 0; q("SELECT COUNT(*) FROM volto v WHERE $dove") { n = it.getInt(1) }; totaleProposte = n
+            val ids = LinkedHashMap<Long, Float>(); q("SELECT v.id FROM volto v WHERE $dove ORDER BY v.area DESC LIMIT $quanti") { ids[it.getLong(1)] = 0f }
+            val per = proposteDa(ids).associateBy { it.voltoId }
+            return ids.keys.mapNotNull { per[it] }
+        }
+        val migliori = java.util.PriorityQueue<Pair<Float, Long>>(compareBy { it.first }); var tot = 0
+        q("SELECT v.id, v.emb FROM volto v WHERE $dove") { tot++; migliori.add(dot(c, it.getBytes(2).toFloats()) to it.getLong(1)); if (migliori.size > quanti) migliori.poll() }
+        totaleProposte = tot
+        return proposteDa(migliori.associate { it.second to it.first }).sortedByDescending { it.sim }
+    }
+
     fun rifiuta(voltoId: Long, personaId: Long) = u("INSERT OR IGNORE INTO rifiuto(volto_id, persona_id) VALUES (?, ?)", voltoId, personaId)
     fun confermaVolti(volti: List<Long>, personaId: Long) = tx { for (x in volti) u("INSERT OR IGNORE INTO confermato(volto_id, persona_id) VALUES (?, ?)", x, personaId) }
 

@@ -159,3 +159,106 @@ fun DialogoRevisione(p: Persona, verifica: Boolean, chiudi: () -> Unit) {
             dismissButton = { TextButton({ nuova = false }) { Text("Annulla") } })
     }
 }
+
+
+/** Volti fuori dai gruppi (mai raggruppati, tolti, soli): dal più grande o per somiglianza a un volto scelto; si assegnano in blocco */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun DialogoFuoriGruppi(chiudi: () -> Unit) {
+    val persone by Stato.persone.collectAsState()
+    var tipi by remember { mutableStateOf(setOf(0, 1)) }
+    var rif by remember { mutableStateOf<Db.Proposta?>(null) }
+    var quanti by remember { mutableIntStateOf(150) }
+    var lista by remember { mutableStateOf<List<Db.Proposta>?>(null) }
+    var sel by remember { mutableStateOf(setOf<Long>()) }
+    var scegli by remember { mutableStateOf(false) }
+    var nuova by remember { mutableStateOf(false) }
+    var grande by remember { mutableStateOf<Db.Proposta?>(null) }
+    var fatti by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tipi, rif, quanti) { lista = null; sel = emptySet(); lista = Stato.fuoriGruppi(tipi, rif?.voltoId, quanti) }
+    fun via(ids: Set<Long>) { lista = lista?.filter { it.voltoId !in ids }; sel = sel - ids }
+    Dialog(chiudi, DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(0.92f), shape = MaterialTheme.shapes.large) {
+            Column(Modifier.fillMaxSize().padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
+                    Text("Volti fuori dai gruppi", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                }
+                if (sel.isEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(0 in tipi, { tipi = if (0 in tipi) tipi - 0 else tipi + 0 }, label = { Text("Mai raggruppati") })
+                        FilterChip(1 in tipi, { tipi = if (1 in tipi) tipi - 1 else tipi + 1 }, label = { Text("Tolti dai gruppi") })
+                        FilterChip(2 in tipi, { tipi = if (2 in tipi) tipi - 2 else tipi + 2 }, label = { Text("Soli in un gruppo") })
+                        Spacer(Modifier.width(16.dp))
+                        rif?.let { r ->
+                            VoltoMini(r.voltoId, 36.dp)
+                            Text("  ordinati per somiglianza a questo volto", style = MaterialTheme.typography.bodySmall)
+                            TextButton({ rif = null }) { Text("Togli") }
+                        }
+                    }
+                    if (rif == null) Text("Dal volto più grande. Doppio clic su un volto per la foto intera e «Simili a questo», che li ordina per somiglianza. " +
+                        "Clic lungo per selezionarne più di uno e assegnarli.", style = MaterialTheme.typography.bodySmall)
+                } else Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ sel = emptySet() }) { Icon(Icons.Default.Close, "Annulla selezione") }
+                    Text("${sel.size} selezionati", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    TextButton({ nuova = true }) { Text("Nuova persona…") }
+                    Button({ scegli = true }) { Text("Assegna a…") }
+                }
+                val l = lista
+                when {
+                    l == null -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp)); Text("  Cerco…") }
+                    l.isEmpty() -> Text((if (fatti > 0) "Fatto: $fatti volti assegnati. " else "") + "Nessun volto in questa categoria.", Modifier.padding(16.dp))
+                    else -> {
+                        if (sel.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${l.size} di ${Db.totaleProposte}" + if (fatti > 0) " · $fatti assegnati" else "", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                            if (l.size >= quanti) TextButton({ quanti += 150 }) { Text("Altri 150") }
+                        }
+                        Box(Modifier.fillMaxSize()) {
+                            val stato = rememberLazyGridState()
+                            LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize().padding(end = 12.dp), state = stato) {
+                                items(l, key = { it.voltoId }) { x ->
+                                    val scelto = x.voltoId in sel
+                                    Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(Modifier.combinedClickable(
+                                            onClick = { if (sel.isNotEmpty()) sel = if (scelto) sel - x.voltoId else sel + x.voltoId },
+                                            onDoubleClick = { grande = x },
+                                            onLongClick = { sel = if (scelto) sel - x.voltoId else sel + x.voltoId })) {
+                                            VoltoMini(x.voltoId, 84.dp)
+                                            if (scelto) Box(Modifier.size(84.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Default.CheckCircle, null, tint = Color.White)
+                                            }
+                                        }
+                                        Text((if (rif != null) "${(x.sim * 100).toInt()}% · " else "") + if (x.scartato) "tolto" else if (x.gruppo == 0L) "libero" else "solo",
+                                            style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            VerticalScrollbar(rememberScrollbarAdapter(stato), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+                        }
+                    }
+                }
+            }
+        }
+    }
+    grande?.let { x ->
+        var img by remember(x.voltoId) { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(x.voltoId) { img = withContext(Dispatchers.IO) { runCatching { Immagini.leggi(File(x.percorso), 1400)!!.toComposeImageBitmap() }.getOrNull() } }
+        AlertDialog(onDismissRequest = { grande = null },
+            text = { Box(Modifier.widthIn(max = 900.dp).heightIn(min = 200.dp, max = 640.dp), contentAlignment = Alignment.Center) {
+                img?.let { Image(it, null, Modifier.fillMaxWidth(), contentScale = ContentScale.Fit) } ?: Text(if (File(x.percorso).exists()) "Carico…" else "Foto non raggiungibile (disco scollegato?)")
+            } },
+            confirmButton = { TextButton({ rif = x; grande = null }) { Text("Simili a questo") } },
+            dismissButton = { TextButton({ sel = setOf(x.voltoId); grande = null; scegli = true }) { Text("Assegna a…") } })
+    }
+    if (scegli) DialogoScegliPersona("Di chi sono questi ${sel.size} volti?", persone, null, emptyMap(), { scegli = false },
+        extra = { TextButton({ scegli = false; nuova = true }) { Text("Crea una nuova persona…") } }) { dest ->
+        Stato.assegnaVolti(sel.toList(), dest.id); fatti += sel.size; via(sel); scegli = false
+    }
+    if (nuova) {
+        var n by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { nuova = false }, title = { Text("Nuova persona") },
+            text = { OutlinedTextField(n, { n = it }, singleLine = true, label = { Text("Nome") }) },
+            confirmButton = { TextButton({ Stato.spostaVolti(sel.toList(), null, n, -1L); fatti += sel.size; via(sel); nuova = false }, enabled = n.isNotBlank() && sel.isNotEmpty()) { Text("Crea e assegna") } },
+            dismissButton = { TextButton({ nuova = false }) { Text("Annulla") } })
+    }
+}

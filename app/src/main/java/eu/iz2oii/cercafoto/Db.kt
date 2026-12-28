@@ -752,6 +752,41 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         return out.sortedBy { it.sim }
     }
 
+    /**
+     * Volti fuori dai gruppi: [tipo] 0 = mai raggruppati (liberi), 1 = tolti dai gruppi a mano, 2 = soli in un gruppo senza nome.
+     * Con [rif] (un volto) li ordina per somiglianza a quello; altrimenti dal più grande (più leggibile).
+     */
+    fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int): List<Proposta> {
+        val cond = ArrayList<String>()
+        if (0 in tipi) cond += "v.persona_id = 0"
+        if (1 in tipi) cond += "v.persona_id = $ESCLUSO"
+        if (2 in tipi) cond += "v.persona_id IN (SELECT id FROM persona WHERE foto <= 1 AND (nome IS NULL OR nome = ''))"
+        if (cond.isEmpty()) { totaleProposte = 0; return emptyList() }
+        val dove = "(" + cond.joinToString(" OR ") + ") AND v.emb IS NOT NULL AND IFNULL(f.copia_di, 0) = 0"
+        val centro = rif?.let { r -> readableDatabase.rawQuery("SELECT emb FROM volto WHERE id = ?", arrayOf(r.toString())).use { if (it.moveToFirst() && !it.isNull(0)) it.getBlob(0).toFloats() else null } }
+        val out = ArrayList<Proposta>()
+        if (centro == null) {
+            totaleProposte = readableDatabase.rawQuery("SELECT COUNT(*) FROM volto v JOIN foto f ON f.id = v.foto_id WHERE $dove", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            readableDatabase.rawQuery("SELECT v.id, v.foto_id, f.uri, v.l, v.t, v.r, v.b, v.area, v.persona_id FROM volto v JOIN foto f ON f.id = v.foto_id WHERE $dove ORDER BY v.area DESC LIMIT $quanti", null).use { c ->
+                while (c.moveToNext()) out += Proposta(c.getLong(0), c.getLong(1), uriDi(c.getLong(1), c.getString(2)), c.getFloat(3), c.getFloat(4), c.getFloat(5), c.getFloat(6),
+                    0f, c.getLong(8), c.getLong(8) == ESCLUSO)
+            }
+            return out
+        }
+        val migliori = java.util.PriorityQueue<Pair<Float, Long>>(compareBy { it.first }); var tot = 0
+        readableDatabase.rawQuery("SELECT v.id, v.emb FROM volto v JOIN foto f ON f.id = v.foto_id WHERE $dove", null).use { c ->
+            while (c.moveToNext()) { tot++; migliori.add(dot(centro, c.getBlob(1).toFloats()) to c.getLong(0)); if (migliori.size > quanti) migliori.poll() }
+        }
+        totaleProposte = tot
+        val sim = migliori.associate { it.second to it.first }
+        if (sim.isEmpty()) return out
+        readableDatabase.rawQuery("SELECT v.id, v.foto_id, f.uri, v.l, v.t, v.r, v.b, v.persona_id FROM volto v JOIN foto f ON f.id = v.foto_id WHERE v.id IN (${sim.keys.joinToString(",")})", null).use { c ->
+            while (c.moveToNext()) out += Proposta(c.getLong(0), c.getLong(1), uriDi(c.getLong(1), c.getString(2)), c.getFloat(3), c.getFloat(4), c.getFloat(5), c.getFloat(6),
+                sim[c.getLong(0)] ?: 0f, c.getLong(7), c.getLong(7) == ESCLUSO)
+        }
+        return out.sortedByDescending { it.sim }
+    }
+
     fun confermaVolti(volti: List<Long>, personaId: Long) {
         val db = writableDatabase
         for (v in volti) db.execSQL("INSERT OR IGNORE INTO confermato(volto_id, persona_id) VALUES (?, ?)", arrayOf(v, personaId))

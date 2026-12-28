@@ -661,6 +661,7 @@ fun SchermataPersone(apri: (Long) -> Unit) {
     val cerca = v.cerca; val conNome = v.conNome; val tutte = v.tutte; val filtri = v.filtri
     var pannello by remember { mutableStateOf(false) }
     var riorganizza by remember { mutableStateOf(false) }
+    var fuoriGruppi by remember { mutableStateOf(false) }
     var menuOrdine by remember { mutableStateOf(false) }
     val profili = remember(foto) { profiliPersone(foto) }
     val q = Testo.normalizza(cerca)
@@ -674,6 +675,7 @@ fun SchermataPersone(apri: (Long) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Persone", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             OutlinedButton({ riorganizza = true }) { Text("Sensibilità volti e riorganizza…") }
+            OutlinedButton({ fuoriGruppi = true }) { Text("Volti fuori dai gruppi") }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
             OutlinedTextField(cerca, { v.cerca = it }, Modifier.width(320.dp), singleLine = true, placeholder = { Text("Cerca un nome") }, leadingIcon = { Icon(Icons.Default.Search, null) })
@@ -709,6 +711,7 @@ fun SchermataPersone(apri: (Long) -> Unit) {
     }
     if (pannello) PannelloFiltri(filtri, conCartelle = false, applica = { v.filtri = it }) { pannello = false }
     if (riorganizza) DialogoRiorganizza { riorganizza = false }
+    if (fuoriGruppi) DialogoFuoriGruppi { fuoriGruppi = false }
 }
 
 /** "Controlla aggiornamenti": l'unico punto in cui l'app usa internet, solo su richiesta */

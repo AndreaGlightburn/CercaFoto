@@ -1021,6 +1021,7 @@ fun SchermataPersone(vm: AppVM, apri: (Long) -> Unit) {
         Text("${visibili.size} gruppi", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(16.dp, 4.dp))
         val ricalcolo by vm.ricalcolo.collectAsStateWithLifecycle()
         var riorganizza by remember { mutableStateOf(false) }
+    var fuori by remember { mutableStateOf(false) }
         when {
             av.attivo && av.fase == "volti" || ricalcolo -> Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(16.dp)); Text("  Sto raggruppando i volti…")
@@ -1029,10 +1030,12 @@ fun SchermataPersone(vm: AppVM, apri: (Long) -> Unit) {
                 Text("Rianalisi volti in alta risoluzione: ${av.fatte} di ${av.totale}", style = MaterialTheme.typography.bodySmall)
                 LinearProgressIndicator(progress = { av.fatte / av.totale.toFloat() }, modifier = Modifier.fillMaxWidth())
             }
-            else -> TextButton({ riorganizza = true }, Modifier.padding(horizontal = 8.dp), enabled = !av.attivo) {
-                Text("Riorganizza volti senza nome…")
+            else -> Row {
+                TextButton({ riorganizza = true }, Modifier.padding(horizontal = 8.dp), enabled = !av.attivo) { Text("Riorganizza volti senza nome…") }
+                TextButton({ fuori = true }) { Text("Volti fuori dai gruppi") }
             }
         }
+        if (fuori) DialogoFuoriGruppi(vm) { fuori = false }
         if (riorganizza) DialogoRiorganizza(vm) { riorganizza = false }
         if (visibili.isEmpty()) {
             Text(if (persone.isEmpty()) "Nessun gruppo ancora: i volti compaiono qui dopo l'indicizzazione." else "Nessun gruppo con questi filtri.",
@@ -2109,6 +2112,102 @@ fun DialogoVerifica(vm: AppVM, p: Persona, chiudi: () -> Unit) {
         AlertDialog(onDismissRequest = { nuova = false }, title = { Text("Nuova persona") },
             text = { OutlinedTextField(nome, { nome = it }, singleLine = true, label = { Text("Nome") }) },
             confirmButton = { TextButton({ vm.spostaProposte(sel.toList(), null, nome, p.id); tolte += sel.size; via(sel); nuova = false }, enabled = nome.isNotBlank() && sel.isNotEmpty()) { Text("Crea e sposta") } },
+            dismissButton = { TextButton({ nuova = false }) { Text("Annulla") } })
+    }
+}
+
+
+/**
+ * Volti fuori dai gruppi (mai raggruppati, tolti a mano, soli in un gruppo): sfogliabili dal più grande,
+ * oppure ordinati per somiglianza a un volto scelto («Simili a questo»); si assegnano in blocco a una persona o a una nuova.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
+    val persone by vm.persone.collectAsStateWithLifecycle()
+    var tipi by remember { mutableStateOf(setOf(0, 1)) }
+    var rif by remember { mutableStateOf<Db.Proposta?>(null) }
+    var quanti by remember { mutableIntStateOf(120) }
+    var giro by remember { mutableIntStateOf(0) }
+    var lista by remember { mutableStateOf<List<Db.Proposta>?>(null) }
+    var sel by remember { mutableStateOf(setOf<Long>()) }
+    var scegli by remember { mutableStateOf(false) }
+    var nuova by remember { mutableStateOf(false) }
+    var grande by remember { mutableStateOf<Db.Proposta?>(null) }
+    var fatti by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tipi, rif, quanti, giro) { lista = null; sel = emptySet(); lista = vm.fuoriGruppi(tipi, rif?.voltoId, quanti) }
+    fun via(ids: Set<Long>) { lista = lista?.filter { it.voltoId !in ids }; sel = sel - ids }
+    androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
+                    Text("Volti fuori dai gruppi", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                }
+                if (sel.isEmpty()) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item { FilterChip(0 in tipi, { tipi = if (0 in tipi) tipi - 0 else tipi + 0 }, label = { Text("Mai raggruppati") }) }
+                        item { FilterChip(1 in tipi, { tipi = if (1 in tipi) tipi - 1 else tipi + 1 }, label = { Text("Tolti dai gruppi") }) }
+                        item { FilterChip(2 in tipi, { tipi = if (2 in tipi) tipi - 2 else tipi + 2 }, label = { Text("Soli in un gruppo") }) }
+                    }
+                    if (rif != null) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        VoltoMini(rif!!.voltoId, rif!!.uri, rif!!.l, rif!!.t, rif!!.r, rif!!.b, 40.dp)
+                        Text("  Ordinati per somiglianza a questo volto", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton({ rif = null }) { Text("Togli") }
+                    } else Text("Dal volto più grande. Tocca un volto: «Simili a questo» li ordina per somiglianza, così trovi insieme le foto della stessa persona. " +
+                        "Tieni premuto per selezionarne più di uno e assegnarli.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp, 0.dp))
+                } else Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ sel = emptySet() }) { Icon(Icons.Default.Close, "Annulla selezione") }
+                    Text("${sel.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    TextButton({ nuova = true }) { Text("Nuova…") }
+                    Button({ scegli = true }) { Text("Assegna a…") }
+                }
+                val l = lista
+                when {
+                    l == null -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp)); Text("  Cerco…") }
+                    l.isEmpty() -> Text((if (fatti > 0) "Fatto: $fatti volti assegnati. " else "") + "Nessun volto in questa categoria.", Modifier.padding(16.dp))
+                    else -> {
+                        if (sel.isEmpty()) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${l.size} di ${vm.totaleProposte}" + if (fatti > 0) " · $fatti assegnati" else "", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
+                            if (l.size >= quanti) TextButton({ quanti += 120 }) { Text("Altri 120") }
+                        }
+                        LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+                            items(l, key = { it.voltoId }) { x ->
+                                val scelto = x.voltoId in sel
+                                Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(Modifier.combinedClickable(
+                                        onClick = { if (sel.isNotEmpty()) sel = if (scelto) sel - x.voltoId else sel + x.voltoId else grande = x },
+                                        onLongClick = { sel = if (scelto) sel - x.voltoId else sel + x.voltoId })) {
+                                        VoltoMini(x.voltoId, x.uri, x.l, x.t, x.r, x.b, 80.dp)
+                                        if (scelto) Box(Modifier.size(80.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.CheckCircle, null, tint = Color.White)
+                                        }
+                                    }
+                                    Text((if (rif != null) "${(x.sim * 100).toInt()}% · " else "") + if (x.scartato) "tolto" else if (x.gruppo == 0L) "libero" else "solo",
+                                        style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    grande?.let { x ->
+        AlertDialog(onDismissRequest = { grande = null },
+            text = { coil.compose.AsyncImage(x.uri, null, Modifier.fillMaxWidth().heightIn(max = 480.dp), contentScale = ContentScale.Fit) },
+            confirmButton = { TextButton({ rif = x; grande = null }) { Text("Simili a questo") } },
+            dismissButton = { TextButton({ sel = setOf(x.voltoId); grande = null; scegli = true }) { Text("Assegna a…") } })
+    }
+    if (scegli) DialogoScegliPersona("Di chi sono questi ${sel.size} volti?", persone, null, emptyMap(), { scegli = false },
+        extra = { TextButton({ scegli = false; nuova = true }) { Text("Crea una nuova persona…") } }) { dest ->
+        vm.confermaProposte(sel.toList(), dest.id); fatti += sel.size; via(sel); scegli = false
+    }
+    if (nuova) {
+        var nome by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { nuova = false }, title = { Text("Nuova persona") },
+            text = { OutlinedTextField(nome, { nome = it }, singleLine = true, label = { Text("Nome") }) },
+            confirmButton = { TextButton({ vm.spostaProposte(sel.toList(), null, nome, -1L); fatti += sel.size; via(sel); nuova = false }, enabled = nome.isNotBlank() && sel.isNotEmpty()) { Text("Crea e assegna") } },
             dismissButton = { TextButton({ nuova = false }) { Text("Annulla") } })
     }
 }
