@@ -675,7 +675,7 @@ fun SchermataPersone(apri: (Long) -> Unit) {
     val visibili = remember(persone, foto, cerca, conNome, tutte, filtri, v.ordine, profili, cerchia) {
         ordinaPersone(persone.filter { tutte || (!it.nascosta && (it.nome != null || it.foto >= 2)) }
             .filter { cerchia == null || (if (cerchia.isEmpty()) it.cerchie.isEmpty() else cerchia in it.cerchie) }
-            .filter { q.isEmpty() || it.nome?.let { n -> Testo.normalizza(n).contains(q) } == true }
+            .filter { q.isEmpty() || it.nome?.let { n -> Testo.normalizza(n).contains(q) } == true || it.social.any { s -> Testo.normalizza(s).contains(q) } }
             .filter { conNome == null || (it.nome != null) == conNome }
             .filter { p -> filtri.attivi == 0 || profili[p.id]?.let { filtri.okVolto(it) } == true }, v.ordine, foto, profili)
     }
@@ -849,6 +849,11 @@ fun SchermataPersona(id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit, indietro:
             var dialogoCerchie by remember { mutableStateOf(false) }
             OutlinedButton({ dialogoCerchie = true }) { Text(if (p.cerchie.isEmpty()) "Gruppi…" else "Gruppi: " + p.cerchie.joinToString(", "), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (dialogoCerchie) DialogoCerchiePersona(p) { dialogoCerchie = false }
+            Spacer(Modifier.width(6.dp))
+            var dialogoSocial by remember { mutableStateOf(false) }
+            OutlinedButton({ dialogoSocial = true }) { Text(if (p.social.isEmpty()) "Social…" else "Social (${p.social.size})") }
+            if (dialogoSocial) DialogoSocial(p.nome, p.social, { dialogoSocial = false }) { Stato.impostaSocial(p.id, it) }
+            for (s in p.social) { Spacer(Modifier.width(6.dp)); AssistChip({ indirizzoSocial(s)?.let { u -> runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(u)) } } }, label = { Text(s, maxLines = 1) }) }
             Spacer(Modifier.width(6.dp))
             OutlinedButton({ unisci = true }) { Text("Unisci a…") }
             Spacer(Modifier.width(6.dp))

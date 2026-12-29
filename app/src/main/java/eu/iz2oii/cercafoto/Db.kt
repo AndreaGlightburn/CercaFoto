@@ -74,6 +74,8 @@ data class Persona(
     val sesso: Float? = null,
     /** gruppi scelti a mano (Famiglia, Ufficio, un social…): una persona può stare in più gruppi */
     val cerchie: List<String> = emptyList(),
+    /** profili social (indirizzo o @nome), scritti a mano */
+    val social: List<String> = emptyList(),
 )
 
 /** Un volto di una foto, per il visore */
@@ -92,7 +94,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 16) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 17) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -129,7 +131,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 16)
+        onUpgrade(db, 1, 17)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -174,6 +176,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
         }
         // persona del volto prima che la sua foto venisse unita come doppione (per non perderla e poterla ripristinare)
+        if (o < 17) runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN social TEXT") }
         if (o < 16) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN prima INTEGER DEFAULT 0") }
         if (o < 15) runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN cerchie TEXT") }
         if (o < 14) {
@@ -489,14 +492,15 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
     fun caricaPersone(): List<Persona> {
         val out = ArrayList<Persona>()
         readableDatabase.rawQuery(
-            "SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, v.l, v.t, v.r, v.b, f.uri, p.nascita, p.sesso, p.cerchie FROM persona p LEFT JOIN volto v ON v.id = p.copertina LEFT JOIN foto f ON f.id = v.foto_id ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC",
+            "SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, v.l, v.t, v.r, v.b, f.uri, p.nascita, p.sesso, p.cerchie, p.social FROM persona p LEFT JOIN volto v ON v.id = p.copertina LEFT JOIN foto f ON f.id = v.foto_id ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC",
             null
         ).use { c ->
             while (c.moveToNext()) out += Persona(
                 c.getLong(0), c.getString(1)?.takeIf { it.isNotBlank() }, c.getInt(2), c.getInt(3) == 1,
                 c.getLong(4), c.getLong(5), c.getFloat(6), c.getFloat(7), c.getFloat(8), c.getFloat(9),
                 uriDi(c.getLong(5), c.getString(10)), c.getString(11)?.takeIf { it.isNotBlank() }, if (c.isNull(12)) null else c.getFloat(12),
-                cerchieDa(c.getString(13))
+                cerchieDa(c.getString(13)),
+                c.getString(14)?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
             )
         }
         return out
@@ -1086,6 +1090,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
 
     fun testoFoto(id: Long): String =
         readableDatabase.rawQuery("SELECT testo FROM foto WHERE id = ?", arrayOf(id.toString())).use { if (it.moveToFirst()) it.getString(0) ?: "" else "" }
+
+    fun impostaSocial(personaId: Long, social: List<String>) {
+        val v = social.map { it.trim() }.filter { it.isNotEmpty() }
+        writableDatabase.update("persona", ContentValues().apply { if (v.isEmpty()) putNull("social") else put("social", v.joinToString("\n")) }, "id=?", arrayOf(personaId.toString()))
+    }
 
     fun impostaCerchie(personaId: Long, cerchie: Collection<String>) {
         val v = cerchie.map { it.trim().replace("|", "/") }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }

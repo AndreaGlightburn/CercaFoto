@@ -244,6 +244,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
     fun impostaSesso(id: Long, maschio: Float?) = op { db.impostaSesso(id, maschio) }
     fun impostaCerchie(id: Long, cerchie: Collection<String>) = op { db.impostaCerchie(id, cerchie) }
+    fun impostaSocial(id: Long, social: List<String>) = op { db.impostaSocial(id, social) }
     fun rinominaCerchia(vecchio: String, nuovo: String?) = op { db.rinominaCerchia(vecchio, nuovo) }
     fun membriCerchia(cerchia: String, dentro: Set<Long>) { val l = persone.value; op { db.membriCerchia(cerchia, dentro, l) } }
     fun impostaCopertina(personaId: Long, voltoId: Long) = op { db.impostaCopertina(personaId, voltoId) }

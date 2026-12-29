@@ -106,3 +106,29 @@ fun DialogoMembriCerchia(cerchia: String, persone: List<Persona>, chiudi: () -> 
         confirmButton = { TextButton({ Stato.membriCerchia(cerchia, dentro); chiudi() }) { Text("Salva") } },
         dismissButton = { TextButton(chiudi) { Text("Annulla") } })
 }
+
+/** indirizzo apribile di un profilo social scritto a mano (null se è solo un @nome senza sito) */
+fun indirizzoSocial(s: String): String? {
+    val t = s.trim()
+    return when {
+        t.startsWith("http://") || t.startsWith("https://") -> t
+        ' ' !in t && '.' in t && !t.startsWith("@") -> "https://$t"
+        else -> null
+    }
+}
+
+/** Due campi per i profili social della persona (indirizzo o @nome); toccandoli nella scheda si aprono */
+@Composable
+fun DialogoSocial(nome: String?, attuali: List<String>, chiudi: () -> Unit, salva: (List<String>) -> Unit) {
+    var a by remember { mutableStateOf(attuali.getOrElse(0) { "" }) }
+    var b by remember { mutableStateOf(attuali.getOrElse(1) { "" }) }
+    AlertDialog(onDismissRequest = chiudi, title = { Text("Profili social di ${nome ?: "questa persona"}") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(a, { a = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Profilo 1") }, placeholder = { Text("es. instagram.com/nome") })
+            OutlinedTextField(b, { b = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Profilo 2") }, placeholder = { Text("es. facebook.com/nome o @nome") })
+            Text("Restano solo su questo PC. Con un indirizzo (es. instagram.com/…) toccandolo nella scheda si apre il profilo; un @nome si può cercare nell'elenco persone.",
+                style = MaterialTheme.typography.bodySmall)
+        } },
+        confirmButton = { TextButton({ salva(listOf(a, b)); chiudi() }) { Text("Salva") } },
+        dismissButton = { TextButton(chiudi) { Text("Annulla") } })
+}

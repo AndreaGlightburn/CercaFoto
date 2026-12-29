@@ -62,7 +62,7 @@ data class FotoIdx(
     val isVideo get() = video != null
 }
 
-data class Persona(val id: Long, val nome: String?, val foto: Int, val nascosta: Boolean, val coverVolto: Long, val coverFoto: Long, val nascita: String? = null, val sesso: Float? = null, val cerchie: List<String> = emptyList())
+data class Persona(val id: Long, val nome: String?, val foto: Int, val nascosta: Boolean, val coverVolto: Long, val coverFoto: Long, val nascita: String? = null, val sesso: Float? = null, val cerchie: List<String> = emptyList(), val social: List<String> = emptyList())
 
 data class VoltoInfo(val id: Long, val persona: Long, val l: Float, val t: Float, val r: Float, val b: Float, val conVettore: Boolean, val manuale: Boolean)
 
@@ -125,6 +125,7 @@ object Db {
             runCatching { s.execute("ALTER TABLE persona ADD COLUMN nascita TEXT") }
             // gruppi scelti a mano (Famiglia, Ufficio, un social…), separati da |
             runCatching { s.execute("ALTER TABLE persona ADD COLUMN cerchie TEXT") }
+            runCatching { s.execute("ALTER TABLE persona ADD COLUMN social TEXT") }
             // impronta del file: riconosce una foto spostata, copiata o rinominata senza rianalizzarla
             runCatching { s.execute("ALTER TABLE foto ADD COLUMN impronta INTEGER DEFAULT 0") }
             s.execute("CREATE INDEX IF NOT EXISTS foto_impronta ON foto(impronta)")
@@ -376,8 +377,8 @@ object Db {
 
     fun caricaPersone(): List<Persona> {
         val out = ArrayList<Persona>()
-        q("SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, p.nascita, p.sesso, p.cerchie FROM persona p LEFT JOIN volto v ON v.id = p.copertina ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC") { r ->
-            out += Persona(r.getLong(1), r.getString(2)?.takeIf { it.isNotBlank() }, r.getInt(3), r.getInt(4) == 1, r.getLong(5), r.getLong(6), r.getString(7)?.takeIf { it.isNotBlank() }, r.floatN(8), cerchieDa(r.getString(9)))
+        q("SELECT p.id, p.nome, p.foto, p.nascosta, v.id, v.foto_id, p.nascita, p.sesso, p.cerchie, p.social FROM persona p LEFT JOIN volto v ON v.id = p.copertina ORDER BY (p.nome IS NULL OR p.nome = ''), p.foto DESC") { r ->
+            out += Persona(r.getLong(1), r.getString(2)?.takeIf { it.isNotBlank() }, r.getInt(3), r.getInt(4) == 1, r.getLong(5), r.getLong(6), r.getString(7)?.takeIf { it.isNotBlank() }, r.floatN(8), cerchieDa(r.getString(9)), r.getString(10)?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList())
         }
         return out
     }
@@ -583,6 +584,11 @@ object Db {
         runCatching { u("INSERT OR REPLACE INTO zona(foto_id, dati) SELECT ?, dati FROM zona WHERE foto_id = ?", nuovo, da) }
         runCatching { Percorsi.miniatura(da).takeIf { it.exists() }?.copyTo(Percorsi.miniatura(nuovo), true) }
         nuovo
+    }
+
+    fun impostaSocial(personaId: Long, social: List<String>) {
+        val v = social.map { it.trim() }.filter { it.isNotEmpty() }
+        u("UPDATE persona SET social = ? WHERE id = ?", v.takeIf { it.isNotEmpty() }?.joinToString("\n"), personaId)
     }
 
     fun impostaCerchie(personaId: Long, cerchie: Collection<String>) {

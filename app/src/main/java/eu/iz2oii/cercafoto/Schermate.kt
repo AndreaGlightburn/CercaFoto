@@ -1005,7 +1005,7 @@ fun SchermataPersone(vm: AppVM, apri: (Long) -> Unit) {
     val visibili = remember(persone, foto, cerca, conNome, tutte, filtri, vm.ordinePersone, profili, cerchia) {
         ordinaPersone(persone.filter { tutte || (!it.nascosta && (it.nome != null || it.foto >= 2)) }
             .filter { cerchia == null || (if (cerchia.isEmpty()) it.cerchie.isEmpty() else cerchia in it.cerchie) }
-            .filter { q.isEmpty() || it.nome?.let { n -> Testo.normalizza(n).contains(q) } == true }
+            .filter { q.isEmpty() || it.nome?.let { n -> Testo.normalizza(n).contains(q) } == true || it.social.any { s -> Testo.normalizza(s).contains(q) } }
             .filter { conNome == null || (it.nome != null) == conNome }
             .filter { p -> filtri.attivi == 0 || profili[p.id]?.let { filtri.okVolto(it) } == true }, vm.ordinePersone, foto, profili)
     }
@@ -1250,6 +1250,13 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
             }
             IconButton({ dialogoNome = true }) { Icon(Icons.Default.Edit, "Rinomina") }
         }
+        if (p.social.isNotEmpty()) {
+            val ctx = LocalContext.current
+            Row(Modifier.padding(horizontal = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (s in p.social) AssistChip({ indirizzoSocial(s)?.let { u -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } } },
+                    label = { Text(s, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            }
+        }
         // altre persone con lo stesso nome: gli spostamenti possono essere finiti lì
         val omonimi = remember(persone, p.nome) {
             val n = p.nome?.let { Testo.normalizza(it).trim() }
@@ -1274,6 +1281,9 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
             var dialogoCerchie by remember { mutableStateOf(false) }
             OutlinedButton({ dialogoCerchie = true }) { Text(if (p.cerchie.isEmpty()) "Gruppi…" else "Gruppi: " + p.cerchie.joinToString(", "), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (dialogoCerchie) DialogoCerchiePersona(vm, p) { dialogoCerchie = false }
+            var dialogoSocial by remember { mutableStateOf(false) }
+            OutlinedButton({ dialogoSocial = true }) { Text(if (p.social.isEmpty()) "Social…" else "Social (${p.social.size})") }
+            if (dialogoSocial) DialogoSocial(p.nome, p.social, { dialogoSocial = false }) { vm.impostaSocial(p.id, it) }
             var dialogoPercorsi by remember { mutableStateOf(false) }
             OutlinedButton({ dialogoPercorsi = true }) { Text("Dove sono / PDF…") }
             if (dialogoPercorsi) DialogoPercorsiPersona(vm, p) { dialogoPercorsi = false }
@@ -2509,4 +2519,31 @@ fun DialogoPercorsiPersona(vm: AppVM, p: Persona, chiudi: () -> Unit) {
             }
         } },
         confirmButton = { TextButton(chiudi) { Text("Chiudi") } })
+}
+
+
+/** indirizzo apribile di un profilo social scritto a mano (null se è solo un @nome senza sito) */
+fun indirizzoSocial(s: String): String? {
+    val t = s.trim()
+    return when {
+        t.startsWith("http://") || t.startsWith("https://") -> t
+        ' ' !in t && '.' in t && !t.startsWith("@") -> "https://$t"
+        else -> null
+    }
+}
+
+/** Due campi per i profili social della persona (indirizzo o @nome); toccandoli nella scheda si aprono */
+@Composable
+fun DialogoSocial(nome: String?, attuali: List<String>, chiudi: () -> Unit, salva: (List<String>) -> Unit) {
+    var a by remember { mutableStateOf(attuali.getOrElse(0) { "" }) }
+    var b by remember { mutableStateOf(attuali.getOrElse(1) { "" }) }
+    AlertDialog(onDismissRequest = chiudi, title = { Text("Profili social di ${nome ?: "questa persona"}") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(a, { a = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Profilo 1") }, placeholder = { Text("es. instagram.com/nome") })
+            OutlinedTextField(b, { b = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Profilo 2") }, placeholder = { Text("es. facebook.com/nome o @nome") })
+            Text("Restano solo sul telefono. Con un indirizzo (es. instagram.com/…) toccandolo nella scheda si apre il profilo; un @nome si può cercare nell'elenco persone.",
+                style = MaterialTheme.typography.bodySmall)
+        } },
+        confirmButton = { TextButton({ salva(listOf(a, b)); chiudi() }) { Text("Salva") } },
+        dismissButton = { TextButton(chiudi) { Text("Annulla") } })
 }

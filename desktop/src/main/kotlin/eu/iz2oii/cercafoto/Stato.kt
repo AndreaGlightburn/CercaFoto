@@ -202,6 +202,7 @@ object Stato {
     }
     fun impostaSesso(id: Long, maschio: Float?) = op { Db.impostaSesso(id, maschio) }
     fun impostaCerchie(id: Long, cerchie: Collection<String>) = op { Db.impostaCerchie(id, cerchie) }
+    fun impostaSocial(id: Long, social: List<String>) = op { Db.impostaSocial(id, social) }
     fun rinominaCerchia(vecchio: String, nuovo: String?) = op { Db.rinominaCerchia(vecchio, nuovo) }
     fun membriCerchia(cerchia: String, dentro: Set<Long>) { val l = persone.value; op { Db.membriCerchia(cerchia, dentro, l) } }
     fun impostaCopertina(personaId: Long, voltoId: Long) = op { Db.impostaCopertina(personaId, voltoId) }
