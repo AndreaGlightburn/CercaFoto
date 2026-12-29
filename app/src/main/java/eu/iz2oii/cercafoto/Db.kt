@@ -92,7 +92,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 15) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 16) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -129,7 +129,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 15)
+        onUpgrade(db, 1, 16)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -173,6 +173,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             runCatching { db.execSQL("ALTER TABLE foto ADD COLUMN data_exif INTEGER DEFAULT 0") }
             runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
         }
+        // persona del volto prima che la sua foto venisse unita come doppione (per non perderla e poterla ripristinare)
+        if (o < 16) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN prima INTEGER DEFAULT 0") }
         if (o < 15) runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN cerchie TEXT") }
         if (o < 14) {
             // volti confermati a mano in una persona: la verifica dei dubbi non li ripropone
@@ -936,6 +938,23 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         try {
             db.execSQL("UPDATE foto SET copia_di = ? WHERE copia_di IN ($ids)", arrayOf(principale))
             db.execSQL("UPDATE foto SET copia_di = ? WHERE id IN ($ids)", arrayOf(principale))
+            // i volti delle copie che erano già di una persona passano allo stesso volto della foto che resta
+            // (è la stessa immagine: stesso vettore), così lo spostamento fatto su una copia non si perde
+            val nominate = HashSet<Long>()
+            db.rawQuery("SELECT id FROM persona WHERE nome IS NOT NULL AND nome <> ''", null).use { c -> while (c.moveToNext()) nominate += c.getLong(0) }
+            val principali = ArrayList<Triple<Long, Long, FloatArray>>()
+            db.rawQuery("SELECT id, persona_id, emb FROM volto WHERE foto_id = ? AND emb IS NOT NULL", arrayOf(principale.toString())).use { c ->
+                while (c.moveToNext()) principali += Triple(c.getLong(0), c.getLong(1), c.getBlob(2).toFloats())
+            }
+            db.rawQuery("SELECT persona_id, emb FROM volto WHERE foto_id IN ($ids) AND persona_id > 0 AND emb IS NOT NULL", null).use { c ->
+                while (c.moveToNext()) {
+                    val p = c.getLong(0); val e = c.getBlob(1).toFloats()
+                    val m = principali.maxByOrNull { dot(it.third, e) }?.takeIf { dot(it.third, e) > 0.8f } ?: continue
+                    val q = m.second
+                    if (q != p && (q <= 0 || q !in nominate)) db.execSQL("UPDATE volto SET persona_id = ? WHERE id = ?", arrayOf<Any>(p, m.first))
+                }
+            }
+            db.execSQL("UPDATE volto SET prima = persona_id WHERE foto_id IN ($ids) AND persona_id <> $COPIA")
             db.execSQL("UPDATE volto SET persona_id = $COPIA WHERE foto_id IN ($ids)")
             ricontaInterno(db)
             db.setTransactionSuccessful()
@@ -946,7 +965,9 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         val db = writableDatabase
         db.beginTransaction()
         try {
-            db.execSQL("UPDATE volto SET persona_id = 0 WHERE persona_id = $COPIA AND foto_id IN (SELECT id FROM foto WHERE copia_di = ?)", arrayOf(principale))
+            // torna la persona che il volto aveva prima dell'unione (se esiste ancora), altrimenti libero
+            db.execSQL("UPDATE volto SET persona_id = CASE WHEN IFNULL(prima, 0) <> 0 AND (prima < 0 OR prima IN (SELECT id FROM persona)) THEN prima ELSE 0 END, prima = 0 " +
+                "WHERE persona_id = $COPIA AND foto_id IN (SELECT id FROM foto WHERE copia_di = ?)", arrayOf(principale))
             db.execSQL("UPDATE foto SET copia_di = 0 WHERE copia_di = ?", arrayOf(principale))
             ricontaInterno(db)
             db.setTransactionSuccessful()

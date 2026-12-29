@@ -1235,6 +1235,18 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
             }
             IconButton({ dialogoNome = true }) { Icon(Icons.Default.Edit, "Rinomina") }
         }
+        // altre persone con lo stesso nome: gli spostamenti possono essere finiti lì
+        val omonimi = remember(persone, p.nome) {
+            val n = p.nome?.let { Testo.normalizza(it).trim() }
+            if (n.isNullOrEmpty()) emptyList() else persone.filter { it.id != p.id && it.nome != null && Testo.normalizza(it.nome).trim() == n }
+        }
+        for (o in omonimi) Card(Modifier.fillMaxWidth().padding(12.dp, 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+            Row(Modifier.padding(12.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                VoltoMini(o, 36.dp)
+                Text("  C'è un'altra «${o.nome}» con ${o.foto} foto: forse una parte degli spostamenti è finita lì.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton({ vm.unisci(p.id, o.id) }) { Text("Unisci qui") }
+            }
+        }
         var dialogoNascita by remember { mutableStateOf(false) }
         if (dialogoNascita) DialogoNascita(p.nascita, { dialogoNascita = false }) { vm.impostaNascita(p.id, it) }
         Row(Modifier.padding(horizontal = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1369,8 +1381,10 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
 fun DialogoUnioneSelettiva(
     vm: AppVM, foto: List<FotoIdx>, sorgente: Persona, destinazione: Persona, titolo: String, nota: String? = null, chiudi: () -> Unit,
 ) {
-    val sue = remember(foto, sorgente.id) { vm.comprimiVideo(foto.filter { sorgente.id in it.persone }) }
-    var scelte by remember(sorgente.id) { mutableStateOf(sue.map { it.id }.toSet()) }
+    // le foto del gruppo si leggono dal database: l'elenco in memoria può essere vuoto (liberato) o vecchio
+    val daDb by produceState<List<FotoIdx>?>(null, sorgente.id) { value = vm.fotoDiPersona(sorgente.id) }
+    val sue = remember(foto, daDb, sorgente.id) { vm.comprimiVideo(daDb ?: foto.filter { sorgente.id in it.persone }) }
+    var scelte by remember(sorgente.id, daDb != null) { mutableStateOf(sue.map { it.id }.toSet()) }
     val tutte = scelte.size == sue.size
     AlertDialog(
         onDismissRequest = chiudi,
@@ -1381,7 +1395,8 @@ fun DialogoUnioneSelettiva(
                 Text("Tocca le foto per togliere quelle che non sono ${destinazione.nome ?: "questa persona"}: " +
                     "resteranno nel gruppo di partenza.", style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${scelte.size} di ${sue.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    if (daDb == null) CircularProgressIndicator(Modifier.size(16.dp).padding(end = 6.dp))
+                    Text(if (daDb == null && sue.isEmpty()) "Carico le foto…" else "${scelte.size} di ${sue.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     TextButton({ scelte = sue.map { it.id }.toSet() }, enabled = !tutte) { Text("Tutte") }
                     TextButton({ scelte = emptySet() }, enabled = scelte.isNotEmpty()) { Text("Nessuna") }
                 }
@@ -1395,7 +1410,7 @@ fun DialogoUnioneSelettiva(
             TextButton({
                 if (tutte) vm.unisci(destinazione.id, sorgente.id) else vm.spostaFoto(vm.espandi(scelte, sue), sorgente.id, destinazione)
                 chiudi()
-            }, enabled = scelte.isNotEmpty()) { Text(if (tutte) "Unisci tutto" else "Unisci ${scelte.size} foto") }
+            }, enabled = daDb != null && scelte.isNotEmpty()) { Text(if (tutte) "Unisci tutto" else "Unisci ${scelte.size} foto") }
         },
         dismissButton = { TextButton(chiudi) { Text("Annulla") } },
     )
