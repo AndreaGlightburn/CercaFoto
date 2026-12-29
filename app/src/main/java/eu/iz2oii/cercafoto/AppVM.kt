@@ -403,6 +403,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun unisciCopie(principale: Long, copie: List<Long>) = op { db.unisciCopie(principale, copie) }
     fun separaCopie(principale: Long) = op { db.separaCopie(principale); messaggio.value = "Copie separate: tornano foto distinte" }
     fun segnaDiversi(ids: List<Long>) = viewModelScope.launch(Dispatchers.IO) { runCatching { db.segnaDiversi(ids) } }
+    suspend fun identiche(ids: Collection<Long>) = withContext(Dispatchers.IO) { runCatching { db.identiche(ids) }.getOrDefault(emptyMap()) }
+    suspend fun fotoIdPersona(id: Long) = withContext(Dispatchers.IO) { runCatching { db.fotoIdPersona(id) }.getOrDefault(emptyList()) }
+    /** percorso leggibile di un file: nome del disco + percorso relativo, oppure album della galleria */
+    fun percorsoDi(c: Db.Copia): String = c.cartella?.let { nomeCartella(it) + "/" + (Portatile.relativo(it, c.uri) ?: c.nome) } ?: ("Galleria del telefono/" + c.album + "/" + c.nome)
+    fun discoDi(c: Db.Copia): String = c.cartella?.let { nomeCartella(it) } ?: "Galleria del telefono"
+    fun relativoDi(c: Db.Copia): String = c.cartella?.let { Portatile.relativo(it, c.uri) ?: c.nome } ?: (c.album + "/" + c.nome)
     suspend fun copieDi(principale: Long) = withContext(Dispatchers.IO) { runCatching { db.copieDi(principale) }.getOrDefault(emptyList()) }
 
     fun rifiutaProposta(voltoId: Long, personaId: Long) = viewModelScope.launch(Dispatchers.IO) { runCatching { db.rifiuta(voltoId, personaId) } }

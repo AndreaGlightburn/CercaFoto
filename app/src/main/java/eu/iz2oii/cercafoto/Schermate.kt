@@ -306,7 +306,10 @@ fun PannelloFiltri(vm: AppVM, iniziali: Filtri, applica: (Filtri) -> Unit, chiud
 @Composable
 fun GrigliaFoto(
     lista: List<FotoIdx>, modifier: Modifier = Modifier, selezionate: Set<Long> = emptySet(),
-    onLongClick: ((FotoIdx) -> Unit)? = null, onClick: (Int) -> Unit,
+    onLongClick: ((FotoIdx) -> Unit)? = null,
+    /** per foto: quanti file identici in più esistono (mostrato come «×N» sull'anteprima) */
+    copie: Map<Long, Int> = emptyMap(),
+    onClick: (Int) -> Unit,
 ) {
     val ctx = LocalContext.current
     // se per qualche motivo la stessa foto compare due volte, chiavi diverse invece di far chiudere l'app
@@ -326,6 +329,10 @@ fun GrigliaFoto(
                 )
                 if (sel) Icon(Icons.Default.CheckCircle, "Selezionata", Modifier.align(Alignment.TopStart).padding(4.dp),
                     tint = MaterialTheme.colorScheme.primary)
+                (copie[f.id] ?: 0).takeIf { it > 0 }?.let { n ->
+                    Text("×${n + 1}", color = Color.White, style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).background(Color(0xC0B00020), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+                }
                 if (f.isVideo) Text(
                     "▶ " + tempoVideo(f.tempo) + if (f.momenti.size > 1) " ·${f.momenti.size}" else "",
                     color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1,
@@ -455,6 +462,7 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
     var lettore by remember { mutableStateOf<Long?>(null) }
     var metadati by remember { mutableStateOf(false) }
     var copie by remember { mutableStateOf(false) }
+    var dove by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(stato.settledPage) {
         val id = lista.getOrNull(stato.settledPage)?.id
@@ -578,7 +586,8 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
                         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${f.lat},${f.lon}?q=${f.lat},${f.lon}"))) }
                     }) { Text("Apri sulla mappa") }
                     TextButton({ metadati = true }) { Text("Metadati") }
-                    if (f.copie > 0) TextButton({ copie = true }) { Text("Copie (${f.copie})") }
+                    if (!f.isVideo) TextButton({ dove = true }) { Text("Dove si trova") }
+                    if (f.copie > 0) TextButton({ copie = true }) { Text("Copie unite (${f.copie})") }
                 }
                 val nomi = persone.filter { it.id in f.persone }.map { it.nome ?: "persona senza nome" }
                 if (f.volti > 0) Text("Volti: ${f.volti}" + if (nomi.isNotEmpty()) " — ${nomi.joinToString(", ")}" else "", color = Color.White)
@@ -629,6 +638,7 @@ fun Visore(vm: AppVM, lista: List<FotoIdx>, iniziale: Int, apriPersona: (Long) -
     }
     if (metadati) lista.getOrNull(stato.currentPage)?.let { x -> DialogoMetadati(vm, tutte.firstOrNull { it.id == x.id } ?: x) { metadati = false } }
     if (copie) lista.getOrNull(stato.currentPage)?.let { x -> DialogoCopie(vm, x) { copie = false } }
+    if (dove) lista.getOrNull(stato.currentPage)?.let { x -> DialogoDove(vm, x) { dove = false } }
     lettore?.let { ms ->
         lista.getOrNull(stato.currentPage)?.video?.let { v -> LettoreVideo(v, ms) { lettore = null } }
     }
@@ -1216,6 +1226,10 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
     val versione by vm.versione.collectAsStateWithLifecycle()
     val daDb by produceState<List<FotoIdx>?>(null, id, versione, p.foto) { value = vm.fotoDiPersona(id) }
     val sue = remember(proprie, daDb) { vm.comprimiVideo(daDb ?: proprie) }
+    // quante copie identiche ha ogni foto (unite o con la stessa impronta su altri dischi): «×N» sulle anteprime
+    val copiePerFoto by produceState(emptyMap<Long, Int>(), id, versione, p.foto) {
+        value = vm.identiche(vm.fotoIdPersona(id)).mapValues { it.value.size - 1 }.filterValues { it > 0 }
+    }
     var dialogoNome by remember { mutableStateOf(false) }
     var dialogoUnisci by remember { mutableStateOf(false) }
     var unisciIn by remember { mutableStateOf<Persona?>(null) }
@@ -1231,7 +1245,8 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
             VoltoMini(p, 48.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(p.nome ?: "Senza nome", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${sue.size} foto", style = MaterialTheme.typography.bodySmall)
+                Text("${sue.size} foto" + if (copiePerFoto.isNotEmpty()) " · ${copiePerFoto.size} con copie identiche (${copiePerFoto.values.sum()} file in più)" else "",
+                    style = MaterialTheme.typography.bodySmall)
             }
             IconButton({ dialogoNome = true }) { Icon(Icons.Default.Edit, "Rinomina") }
         }
@@ -1259,6 +1274,9 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
             var dialogoCerchie by remember { mutableStateOf(false) }
             OutlinedButton({ dialogoCerchie = true }) { Text(if (p.cerchie.isEmpty()) "Gruppi…" else "Gruppi: " + p.cerchie.joinToString(", "), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (dialogoCerchie) DialogoCerchiePersona(vm, p) { dialogoCerchie = false }
+            var dialogoPercorsi by remember { mutableStateOf(false) }
+            OutlinedButton({ dialogoPercorsi = true }) { Text("Dove sono / PDF…") }
+            if (dialogoPercorsi) DialogoPercorsiPersona(vm, p) { dialogoPercorsi = false }
             OutlinedButton({ dialogoUnisci = true }) { Text("Unisci a…") }
             OutlinedButton({ vm.nascondi(p.id, !p.nascosta) }) { Text(if (p.nascosta) "Mostra" else "Nascondi") }
         }
@@ -1304,7 +1322,7 @@ fun SchermataPersona(vm: AppVM, id: Long, apriFoto: (List<FotoIdx>, Int) -> Unit
                 Button({ spostaIn = true }) { Text("Sposta in…") }
             }
         }
-        GrigliaFoto(sue, selezionate = sel, onLongClick = { f -> sel = if (f.id in sel) sel - f.id else sel + f.id }) { i ->
+        GrigliaFoto(sue, selezionate = sel, copie = copiePerFoto, onLongClick = { f -> sel = if (f.id in sel) sel - f.id else sel + f.id }) { i ->
             if (sel.isNotEmpty()) { val fid = sue[i].id; sel = if (fid in sel) sel - fid else sel + fid } else apriFoto(sue, i)
         }
     }
@@ -2406,4 +2424,89 @@ private fun CardMemoria(vm: AppVM) {
                 style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+
+/** Copia → FotoIdx minimo, per usare copia/sposta/elimina anche sui file doppi */
+private fun Db.Copia.comeFoto() = FotoIdx(id, data, nome, album, emptyMap(), volti, 0f, "", persone = emptySet(), uri = uri, cartella = cartella)
+
+/** Dove si trova questa foto: tutti i file identici sui vari dischi, con sposta/elimina sul singolo file */
+@Composable
+fun DialogoDove(vm: AppVM, f: FotoIdx, chiudi: () -> Unit) {
+    var giro by remember { mutableIntStateOf(0) }
+    val l by produceState<List<Db.Copia>?>(null, f.id, giro) { value = vm.identiche(listOf(f.id))[f.id] ?: emptyList() }
+    var azione by remember { mutableStateOf<Pair<TipoOp, Db.Copia>?>(null) }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    AlertDialog(onDismissRequest = chiudi, title = { Text(if ((l?.size ?: 0) > 1) "${l!!.size} file identici" else "Dove si trova") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            val v = l
+            if (v == null) CircularProgressIndicator() else {
+                if (v.size <= 1) Text("Non ci sono copie identiche note di questa foto.", style = MaterialTheme.typography.bodySmall)
+                for (c in v) Column(Modifier.padding(vertical = 4.dp)) {
+                    Text((if (c.principale) "★ " else "") + vm.percorsoDi(c), style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (c.principale) FontWeight.Bold else FontWeight.Normal)
+                    Text(if (c.principale) "conta nell'app" else if (c.unita) "copia unita a questa" else "identica, non ancora unita", style = MaterialTheme.typography.labelSmall)
+                    if (!c.principale) Row {
+                        TextButton({ azione = TipoOp.SPOSTA to c }) { Text("Sposta") }
+                        TextButton({ azione = TipoOp.CESTINO to c }) { Text("Cestino") }
+                    }
+                }
+                Text("Sposta e Cestino agiscono sul file vero, dopo la tua conferma.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+            }
+        } },
+        confirmButton = { TextButton(chiudi) { Text("Chiudi") } },
+        dismissButton = { TextButton({ l?.let { v -> clip.setText(androidx.compose.ui.text.AnnotatedString(v.joinToString("\n") { vm.percorsoDi(it) })) } }) { Text("Copia percorsi") } })
+    azione?.let { (t, c) -> DialogoAzione(vm, t, listOf(c.comeFoto()), chiudi = { azione = null }) { azione = null; giro++ } }
+}
+
+/** Tutti i percorsi delle foto di una persona (con le copie identiche sui vari dischi): riepilogo e salvataggio in PDF o CSV */
+@Composable
+fun DialogoPercorsiPersona(vm: AppVM, p: Persona, chiudi: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var conCopie by remember { mutableStateOf(true) }
+    val gruppi by produceState<Map<Long, List<Db.Copia>>?>(null, p.id) { value = vm.identiche(vm.fotoIdPersona(p.id)) }
+    val voci = remember(gruppi, conCopie) {
+        gruppi?.values?.mapIndexed { i, l -> (if (conCopie) l else l.filter { it.principale }).map { c ->
+            Percorsi.Voce(i + 1, vm.discoDi(c), vm.relativoDi(c), vm.percorsoDi(c), c.data, c.principale, c.unita, l.size - 1)
+        } }?.flatten()
+    }
+    var esito by remember { mutableStateOf<String?>(null) }
+    val nome = (p.nome ?: "persona").replace(Regex("[^\\p{L}\\p{N} _-]"), "")
+    fun salva(u: Uri?, pdf: Boolean) {
+        val v = voci ?: return; u ?: return
+        scope.launch {
+            esito = withContext(Dispatchers.IO) { runCatching { if (pdf) Percorsi.pdf(ctx, u, "Foto di ${p.nome ?: "persona senza nome"}", v) else Percorsi.csv(ctx, u, v) }
+                .fold({ "Salvato." }, { "Non salvato: ${it.message}" }) }
+        }
+    }
+    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { salva(it, true) }
+    val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { salva(it, false) }
+    AlertDialog(onDismissRequest = chiudi, title = { Text("Dove sono le foto di ${p.nome ?: "questa persona"}") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            val g = gruppi; val v = voci
+            if (g == null || v == null) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp)); Text("  Cerco i file…") }
+            else {
+                val doppie = g.values.count { it.size > 1 }
+                Text("${g.size} foto, ${g.values.sumOf { it.size }} file in tutto. $doppie foto hanno copie identiche" +
+                    (if (doppie > 0) " (${g.values.sumOf { it.size - 1 }} copie)." else "."), style = MaterialTheme.typography.bodyMedium)
+                Text("Per disco:", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                for ((d, l) in g.values.flatten().groupBy { vm.discoDi(it) }.entries.sortedByDescending { it.value.size })
+                    Text("• $d: ${l.size} file", style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { conCopie = !conCopie }) {
+                    Checkbox(conCopie, { conCopie = it }); Text("Includi le copie identiche", style = MaterialTheme.typography.bodySmall)
+                }
+                Text("Il PDF raggruppa i file identici (★ = quello che conta nell'app). Il CSV si apre in Excel o si usa con un file manager/script.",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    Button({ pdf.launch("Foto $nome.pdf") }, enabled = v.isNotEmpty()) { Text("Salva PDF") }
+                    OutlinedButton({ csv.launch("Foto $nome.csv") }, enabled = v.isNotEmpty()) { Text("Salva CSV") }
+                }
+                esito?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold) }
+                Text("Anteprima", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                for (x in v.take(150)) Text((if (x.principale) "★ " else "   ") + x.completo, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (v.size > 150) Text("… e altri ${v.size - 150} (tutti nel PDF/CSV)", style = MaterialTheme.typography.labelSmall)
+            }
+        } },
+        confirmButton = { TextButton(chiudi) { Text("Chiudi") } })
 }

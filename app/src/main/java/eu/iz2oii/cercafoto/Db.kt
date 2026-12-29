@@ -974,6 +974,50 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         } finally { db.endTransaction() }
     }
 
+    /** Una copia di una foto: dove si trova e se è quella che conta nell'app */
+    class Copia(val id: Long, val uri: Uri, val nome: String, val album: String, val cartella: String?, val data: Long, val volti: Int,
+                val principale: Boolean, val unita: Boolean)
+
+    /**
+     * Gruppi di file identici per le foto indicate: le copie unite da te (copia_di) e i file con la stessa impronta
+     * (stessa dimensione, stesso inizio e fine) anche se non ancora uniti. La chiave è la foto che conta nell'app.
+     */
+    fun identiche(fotoIds: Collection<Long>): Map<Long, List<Copia>> {
+        if (fotoIds.isEmpty()) return emptyMap()
+        val r = readableDatabase
+        val out = LinkedHashMap<Long, MutableList<Copia>>()
+        val impronte = HashMap<Long, Long>()      // impronta → foto principale
+        val col = "id, uri, nome, album, cartella, data, volti, IFNULL(copia_di, 0), IFNULL(impronta, 0)"
+        fun riga(c: android.database.Cursor, principale: Boolean) = Copia(c.getLong(0), uriDi(c.getLong(0), c.getString(1)), c.getString(2) ?: "", c.getString(3) ?: "",
+            c.getString(4), c.getLong(5), c.getInt(6), principale, c.getLong(7) != 0L)
+        for (blocco in fotoIds.distinct().chunked(500)) {
+            r.rawQuery("SELECT $col FROM foto WHERE id IN (${blocco.joinToString(",")})", null).use { c ->
+                while (c.moveToNext()) { out.getOrPut(c.getLong(0)) { mutableListOf() } += riga(c, true); if (c.getLong(8) != 0L) impronte[c.getLong(8)] = c.getLong(0) }
+            }
+            r.rawQuery("SELECT $col FROM foto WHERE copia_di IN (${blocco.joinToString(",")})", null).use { c ->
+                while (c.moveToNext()) out[c.getLong(7)]?.add(riga(c, false))
+            }
+        }
+        for (blocco in impronte.keys.toList().chunked(500)) {
+            r.rawQuery("SELECT $col FROM foto WHERE impronta IN (${blocco.joinToString(",")}) AND video_id = 0", null).use { c ->
+                while (c.moveToNext()) {
+                    val p = impronte[c.getLong(8)] ?: continue
+                    val l = out[p] ?: continue
+                    if (l.none { it.id == c.getLong(0) }) l += riga(c, false)
+                }
+            }
+        }
+        return out
+    }
+
+    /** id delle foto (non video, non copie) in cui compare la persona */
+    fun fotoIdPersona(personaId: Long): List<Long> {
+        val l = ArrayList<Long>()
+        readableDatabase.rawQuery("SELECT DISTINCT f.id FROM volto v JOIN foto f ON f.id = v.foto_id WHERE v.persona_id = ? AND f.video_id = 0 AND IFNULL(f.copia_di, 0) = 0 ORDER BY f.data",
+            arrayOf(personaId.toString())).use { c -> while (c.moveToNext()) l += c.getLong(0) }
+        return l
+    }
+
     fun copieDi(principale: Long): List<Doppio> {
         val l = ArrayList<Doppio>()
         readableDatabase.rawQuery("SELECT id, uri, nome, album, cartella, data, volti FROM foto WHERE copia_di = ?", arrayOf(principale.toString())).use { c ->
