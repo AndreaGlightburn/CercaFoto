@@ -366,6 +366,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         runCatching { db.fuoriGruppi(tipi, rif, quanti, setaccio) }.getOrElse { Registro.scrivi(getApplication(), "Setaccio", it); emptyList() }
     }
     suspend fun opzioniSetaccio(tipi: Set<Int>, disco: String?) = withContext(Dispatchers.IO) { runCatching { db.opzioniSetaccio(tipi, disco) }.getOrNull() }
+    fun nonVolti(volti: List<Long>, cosa: String?) = op {
+        db.nonVolti(volti, cosa)
+        messaggio.value = (if (volti.size == 1) "Segnato come non volto" else "${volti.size} segnati come non volti") + (cosa?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
+    }
+    fun ripristinaVolti(volti: List<Long>) = op { db.ripristinaVolti(volti) }
+    suspend fun coseNonVolto() = withContext(Dispatchers.IO) { runCatching { db.coseNonVolto() }.getOrDefault(emptyList()) }
     fun confermaProposte(volti: List<Long>, personaId: Long) = op { db.assegnaVolti(volti, personaId) }
     fun spostaProposte(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = op {
         db.spostaProposte(volti, personaId, nuovoNome, daRifiutare)

@@ -94,7 +94,7 @@ fun ByteArray.toFloats(): FloatArray {
     return FloatArray(size / 4) { bb.getFloat() }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 17) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", null, 18) {
     /** immagini dei fotogrammi dei video (nella memoria privata dell'app) */
     val cartellaFotogrammi = java.io.File(ctx.filesDir, "fotogrammi").apply { mkdirs() }
     fun fileFotogramma(id: Long) = java.io.File(cartellaFotogrammi, "${-id}.jpg")
@@ -107,6 +107,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         const val ESCLUSO = -2L
         /** volti delle foto unite come copie: ignorati da gruppi, conteggi e proposte */
         const val COPIA = -3L
+        /** non è un volto (animale, oggetto, disegno…): escluso da gruppi, conteggi, filtri e setaccio */
+        const val NON_VOLTO = -4L
         /** 3 = età media di più letture e abiti dal busto */
         const val VERSIONE = 3
 
@@ -131,7 +133,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         db.execSQL("CREATE INDEX volto_foto ON volto(foto_id)")
         db.execSQL("CREATE INDEX volto_persona ON volto(persona_id)")
         db.execSQL("CREATE TABLE persona(id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, copertina INTEGER, foto INTEGER DEFAULT 0, nascosta INTEGER DEFAULT 0)")
-        onUpgrade(db, 1, 17)
+        onUpgrade(db, 1, 18)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
@@ -176,6 +178,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN nascita TEXT") }
         }
         // persona del volto prima che la sua foto venisse unita come doppione (per non perderla e poterla ripristinare)
+        // cosa è, quando non è un volto (cane, gatto, statua…)
+        if (o < 18) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN cosa TEXT") }
         if (o < 17) runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN social TEXT") }
         if (o < 16) runCatching { db.execSQL("ALTER TABLE volto ADD COLUMN prima INTEGER DEFAULT 0") }
         if (o < 15) runCatching { db.execSQL("ALTER TABLE persona ADD COLUMN cerchie TEXT") }
@@ -413,7 +417,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         class Riga(val foto: Long, val id: Long, val persona: Long, val maschio: Float, val capelli: String?, val abiti: String?, val capo: String?, val area: Float)
         val righe = ArrayList<Riga>(); val facce = ArrayList<Eta.Faccia>()
         db.rawQuery("SELECT v.foto_id, v.persona_id, v.eta, v.maschio, v.capelli, v.abiti, v.area, v.id, v.eta_min, v.eta_max, v.capo, f.data, IFNULL(f.data_exif, 0), v.sesso " +
-            "FROM volto v JOIN foto f ON f.id = v.foto_id WHERE 1 = 1$filtro", null).use { c ->
+            "FROM volto v JOIN foto f ON f.id = v.foto_id WHERE v.persona_id <> $NON_VOLTO$filtro", null).use { c ->
             while (c.moveToNext()) {
                 val f = c.getLong(0); val p = c.getLong(1)
                 if (p > 0) pers.getOrPut(f) { mutableSetOf() }.add(p)
@@ -554,7 +558,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
             class Vecchio(val l: Float, val t: Float, val r: Float, val b: Float, val p: Long)
             val tenere = ArrayList<Vecchio>()
             db.rawQuery(
-                "SELECT l, t, r, b, persona_id FROM volto WHERE foto_id = ? AND manuale = 0 AND (persona_id = $ESCLUSO OR persona_id IN " +
+                "SELECT l, t, r, b, persona_id FROM volto WHERE foto_id = ? AND manuale = 0 AND (persona_id = $ESCLUSO OR persona_id = $NON_VOLTO OR persona_id IN " +
                     "(SELECT id FROM persona WHERE nome IS NOT NULL AND nome <> ''))", arrayOf(fotoId.toString())
             ).use { c -> while (c.moveToNext()) tenere += Vecchio(c.getFloat(0), c.getFloat(1), c.getFloat(2), c.getFloat(3), c.getLong(4)) }
             fun iou(a: Vecchio, v: Analizzatore.Volto): Float {
@@ -657,7 +661,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
 
     fun voltiFoto(fotoId: Long): List<VoltoInfo> {
         val out = ArrayList<VoltoInfo>()
-        readableDatabase.rawQuery("SELECT id, persona_id, l, t, r, b, emb IS NOT NULL, manuale FROM volto WHERE foto_id = ? ORDER BY manuale, l", arrayOf(fotoId.toString())).use { c ->
+        readableDatabase.rawQuery("SELECT id, persona_id, l, t, r, b, emb IS NOT NULL, manuale FROM volto WHERE foto_id = ? AND persona_id <> $NON_VOLTO ORDER BY manuale, l", arrayOf(fotoId.toString())).use { c ->
             while (c.moveToNext()) out += VoltoInfo(c.getLong(0), c.getLong(1), c.getFloat(2), c.getFloat(3), c.getFloat(4), c.getFloat(5), c.getInt(6) == 1, c.getInt(7) == 1)
         }
         return out
@@ -774,6 +778,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
         if (0 in tipi) cond += "v.persona_id = 0"
         if (1 in tipi) cond += "v.persona_id = $ESCLUSO"
         if (2 in tipi) cond += "v.persona_id IN (SELECT id FROM persona WHERE nome IS NULL OR nome = '')"
+        if (3 in tipi) cond += "v.persona_id = $NON_VOLTO"
         if (cond.isEmpty()) return null
         return "(" + cond.joinToString(" OR ") + ") AND v.emb IS NOT NULL AND IFNULL(f.copia_di, 0) = 0 AND f.video_id = 0"
     }
@@ -866,6 +871,56 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "indice.db", 
                 sim[c.getLong(0)] ?: 0f, c.getLong(7), c.getLong(7) == ESCLUSO)
         }
         return out.sortedByDescending { it.sim }
+    }
+
+    /**
+     * Segna i riquadri come «non è un volto»; con [cosa] (es. «cane») la parola si aggiunge alle etichette della foto,
+     * così la foto si trova cercando «cane». Il numero di volti della foto scende.
+     */
+    fun nonVolti(volti: List<Long>, cosa: String?) {
+        val db = writableDatabase
+        val c0 = cosa?.trim()?.takeIf { it.isNotEmpty() }
+        db.beginTransaction()
+        try {
+            for (v in volti) {
+                var foto = 0L; var prima = 0L
+                db.rawQuery("SELECT foto_id, persona_id FROM volto WHERE id = ?", arrayOf(v.toString())).use { c -> if (c.moveToFirst()) { foto = c.getLong(0); prima = c.getLong(1) } }
+                if (foto == 0L) continue
+                db.execSQL("UPDATE volto SET persona_id = $NON_VOLTO, cosa = ? WHERE id = ?", arrayOf<Any?>(c0, v))
+                db.execSQL("DELETE FROM rifiuto WHERE volto_id = ?", arrayOf(v))
+                if (prima != NON_VOLTO) db.execSQL("UPDATE foto SET volti = MAX(0, volti - 1) WHERE id = ?", arrayOf(foto))
+                if (c0 != null) {
+                    var man: String? = null
+                    db.rawQuery("SELECT manuali FROM foto WHERE id = ?", arrayOf(foto.toString())).use { c -> if (c.moveToFirst()) man = c.getString(0) }
+                    val l = man?.split(';')?.filter { it.isNotBlank() }?.toMutableList() ?: mutableListOf()
+                    if (l.none { it.equals(c0, true) }) { l += c0; db.execSQL("UPDATE foto SET manuali = ? WHERE id = ?", arrayOf<Any>(l.joinToString(";"), foto)) }
+                }
+            }
+            ricontaInterno(db)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    /** Torna a considerarli volti (liberi); la parola aggiunta alle etichette resta, si toglie dalle etichette della foto */
+    fun ripristinaVolti(volti: List<Long>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (v in volti) {
+                db.execSQL("UPDATE foto SET volti = volti + 1 WHERE id = (SELECT foto_id FROM volto WHERE id = ? AND persona_id = $NON_VOLTO)", arrayOf(v))
+                db.execSQL("UPDATE volto SET persona_id = 0, cosa = NULL WHERE id = ? AND persona_id = $NON_VOLTO", arrayOf(v))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    /** che cosa sono i non-volti già segnati (per proporre le stesse parole) */
+    fun coseNonVolto(): List<Pair<String, Int>> {
+        val l = ArrayList<Pair<String, Int>>()
+        readableDatabase.rawQuery("SELECT cosa, COUNT(*) FROM volto WHERE persona_id = $NON_VOLTO AND cosa IS NOT NULL GROUP BY cosa ORDER BY 2 DESC", null).use { c ->
+            while (c.moveToNext()) l += c.getString(0) to c.getInt(1)
+        }
+        return l
     }
 
     fun confermaVolti(volti: List<Long>, personaId: Long) {

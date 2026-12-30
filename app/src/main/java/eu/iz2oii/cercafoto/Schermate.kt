@@ -690,8 +690,10 @@ fun DialogoVolto(vm: AppVM, v: VoltoInfo, uri: Uri, persone: List<Persona>, chiu
     var scegli by remember { mutableStateOf(false) }
     var nuovoNome by remember { mutableStateOf<String?>(null) }
     var simili by remember { mutableStateOf<Map<Long, Float>>(emptyMap()) }
+    var nonVolto by remember { mutableStateOf(false) }
     LaunchedEffect(v.id) { simili = vm.somiglianzeVolto(v.id) }
     when {
+        nonVolto -> DialogoNonVolto(vm, 1, chiudi) { vm.nonVolti(listOf(v.id), it); chiudi() }
         nuovoNome != null -> AlertDialog(
             onDismissRequest = chiudi,
             title = { Text("Nuova persona") },
@@ -733,6 +735,7 @@ fun DialogoVolto(vm: AppVM, v: VoltoInfo, uri: Uri, persone: List<Persona>, chiu
                     if (attuale != null) TextButton({ vm.assegnaVolto(v.id, Db.ESCLUSO, null); chiudi() }) {
                         Text("Togli dal gruppo", color = MaterialTheme.colorScheme.error)
                     }
+                    TextButton({ nonVolto = true }) { Text("Non è un volto… (animale, oggetto)", color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {},
@@ -1860,6 +1863,7 @@ private fun CardBatteria() {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
+    var nonVoltiD by remember { mutableStateOf(false) }
     val persone by vm.persone.collectAsStateWithLifecycle()
     var lista by remember { mutableStateOf<List<Db.Proposta>?>(null) }
     var giro by remember { mutableIntStateOf(0) }
@@ -1887,9 +1891,13 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
                     IconButton({ sel = emptySet() }) { Icon(Icons.Default.Close, "Annulla selezione") }
                     Text("${sel.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     TextButton({ vm.confermaProposte(sel.toList(), p.id); confermate += sel.size; togli(sel) }) { Text("✓") }
+                    TextButton({ nonVoltiD = true }) { Text("Non volti") }
+                    TextButton({ nonVoltiD = true }) { Text("Non volti") }
                     TextButton({ nuova = true }) { Text("Nuova…") }
                     Button({ scegli = true }) { Text("Sposta in…") }
                 }
+                if (nonVoltiD) DialogoNonVolto(vm, sel.size, { nonVoltiD = false }) { c -> vm.nonVolti(sel.toList(), c); via(sel); nonVoltiD = false }
+                if (nonVoltiD) DialogoNonVolto(vm, sel.size, { nonVoltiD = false }) { c -> vm.nonVolti(sel.toList(), c); togli(sel); nonVoltiD = false }
                 if (sel.isEmpty()) Column(Modifier.padding(horizontal = 16.dp)) {
                     Text("Ampiezza della ricerca: " + when { ampiezza < 0.25f -> "solo molto simili"; ampiezza < 0.55f -> "normale"; ampiezza < 0.8f -> "larga"; else -> "molto larga (più errori)" },
                         style = MaterialTheme.typography.labelMedium)
@@ -2104,6 +2112,7 @@ private fun CardSpazio() {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DialogoVerifica(vm: AppVM, p: Persona, chiudi: () -> Unit) {
+    var nonVoltiD by remember { mutableStateOf(false) }
     val persone by vm.persone.collectAsStateWithLifecycle()
     var lista by remember { mutableStateOf<List<Db.Proposta>?>(null) }
     var giro by remember { mutableIntStateOf(0) }
@@ -2224,6 +2233,7 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
     var fatti by remember { mutableIntStateOf(0) }
     var setaccio by remember { mutableStateOf(Setaccio()) }
     var filtri by remember { mutableStateOf(false) }
+    var nonVolti by remember { mutableStateOf(false) }
     LaunchedEffect(tipi, rif, quanti, giro, setaccio) { lista = null; sel = emptySet(); lista = vm.fuoriGruppi(tipi, rif?.voltoId, quanti, setaccio) }
     fun via(ids: Set<Long>) { lista = lista?.filter { it.voltoId !in ids }; sel = sel - ids }
     androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
@@ -2238,6 +2248,7 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
                         item { FilterChip(0 in tipi, { tipi = if (0 in tipi) tipi - 0 else tipi + 0 }, label = { Text("Mai raggruppati") }) }
                         item { FilterChip(1 in tipi, { tipi = if (1 in tipi) tipi - 1 else tipi + 1 }, label = { Text("Tolti dai gruppi") }) }
                         item { FilterChip(2 in tipi, { tipi = if (2 in tipi) tipi - 2 else tipi + 2 }, label = { Text("Gruppi senza nome") }) }
+                        item { FilterChip(3 in tipi, { tipi = if (3 in tipi) tipi - 3 else tipi + 3 }, label = { Text("Non volti") }) }
                     }
                     Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button({ filtri = true }) { Text(if (setaccio.attivi == 0) "Filtri…" else "Filtri (${setaccio.attivi})") }
@@ -2253,8 +2264,13 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
                 } else Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ sel = emptySet() }) { Icon(Icons.Default.Close, "Annulla selezione") }
                     Text("${sel.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                    TextButton({ nuova = true }) { Text("Nuova…") }
-                    Button({ scegli = true }) { Text("Assegna a…") }
+                    val soloNonVolti = lista?.filter { it.voltoId in sel }?.all { it.gruppo == Db.NON_VOLTO } == true
+                    if (soloNonVolti) Button({ vm.ripristinaVolti(sel.toList()); via(sel) }) { Text("È un volto") }
+                    else {
+                        TextButton({ nonVolti = true }) { Text("Non volti…") }
+                        TextButton({ nuova = true }) { Text("Nuova…") }
+                        Button({ scegli = true }) { Text("Assegna a…") }
+                    }
                 }
                 val l = lista
                 when {
@@ -2277,7 +2293,7 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
                                             Icon(Icons.Default.CheckCircle, null, tint = Color.White)
                                         }
                                     }
-                                    Text((if (rif != null) "${(x.sim * 100).toInt()}% · " else "") + if (x.scartato) "tolto" else if (x.gruppo == 0L) "libero" else "in gruppo",
+                                    Text((if (rif != null) "${(x.sim * 100).toInt()}% · " else "") + if (x.scartato) "tolto" else if (x.gruppo == Db.NON_VOLTO) "non volto" else if (x.gruppo == 0L) "libero" else "in gruppo",
                                         style = MaterialTheme.typography.labelSmall)
                                 }
                             }
@@ -2294,6 +2310,7 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
             dismissButton = { TextButton({ sel = setOf(x.voltoId); grande = null; scegli = true }) { Text("Assegna a…") } })
     }
     if (filtri) DialogoFiltriSetaccio(vm, tipi, setaccio, { filtri = false }) { setaccio = it; quanti = 120 }
+    if (nonVolti) DialogoNonVolto(vm, sel.size, { nonVolti = false }) { cosa -> vm.nonVolti(sel.toList(), cosa); via(sel); nonVolti = false }
     if (scegli) DialogoScegliPersona("Di chi sono questi ${sel.size} volti?", persone, null, emptyMap(), { scegli = false },
         extra = { TextButton({ scegli = false; nuova = true }) { Text("Crea una nuova persona…") } }) { dest ->
         vm.confermaProposte(sel.toList(), dest.id); fatti += sel.size; via(sel); scegli = false
@@ -2691,4 +2708,29 @@ fun nomiUnivoci(alberi: List<String>): Map<String, String> {
         if (v !in doppi || k.isEmpty()) v
         else v + " · " + runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(k)).substringBefore(':') }.getOrDefault("?")
     }
+}
+
+
+private val COSE_NON_VOLTO = listOf("cane", "gatto", "cavallo", "asino", "uccello", "pesce", "animale", "statua", "quadro", "disegno", "fumetto",
+    "bambola", "pupazzo", "peluche", "maschera", "manifesto", "oggetto", "altro")
+
+/** Segna uno o più riquadri come «non è un volto», scegliendo (se vuoi) che cos'è */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DialogoNonVolto(vm: AppVM, quanti: Int, chiudi: () -> Unit, conferma: (String?) -> Unit) {
+    val usate by produceState(emptyList<Pair<String, Int>>()) { value = vm.coseNonVolto() }
+    var cosa by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = chiudi, title = { Text(if (quanti == 1) "Non è un volto" else "$quanti non sono volti") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("Non sarà più contato come volto né proposto nei gruppi. Se scegli che cos'è, la parola si aggiunge alle etichette della foto e la trovi cercandola.",
+                style = MaterialTheme.typography.bodySmall)
+            FlowRow(Modifier.padding(top = 6.dp)) {
+                for (c in (usate.map { it.first } + COSE_NON_VOLTO).distinctBy { it.lowercase() })
+                    FilterChip(cosa.equals(c, true), { cosa = if (cosa.equals(c, true)) "" else c }, label = { Text(c) }, modifier = Modifier.padding(end = 6.dp))
+            }
+            OutlinedTextField(cosa, { cosa = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Che cos'è (facoltativo)") })
+            Text("Si può annullare dal Setaccio, categoria «Non volti» → «È un volto».", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+        } },
+        confirmButton = { TextButton({ conferma(cosa.trim().takeIf { it.isNotEmpty() && it != "altro" }) }) { Text("Conferma") } },
+        dismissButton = { TextButton(chiudi) { Text("Annulla") } })
 }
