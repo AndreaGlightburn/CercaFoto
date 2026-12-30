@@ -499,9 +499,9 @@ object Db {
         }
         s.etaMin?.let { c += "$leggibile AND IFNULL(v.eta_max, v.eta) >= $it" }
         s.etaMax?.let { c += "$leggibile AND IFNULL(v.eta_min, v.eta) <= $it" }
-        if (s.capelli.isNotEmpty()) { c += "v.capelli IN (${s.capelli.joinToString(",") { "?" }})"; arg += s.capelli }
-        if (s.abiti.isNotEmpty()) { c += "v.abiti IN (${s.abiti.joinToString(",") { "?" }})"; arg += s.abiti }
-        if (s.capi.isNotEmpty()) { c += "v.capo IN (${s.capi.joinToString(",") { "?" }})"; arg += s.capi }
+        if (s.capelli.isNotEmpty()) { c += "v.capelli IN (${s.capelli.joinToString(",") { "?" }})"; arg.addAll(s.capelli) }
+        if (s.abiti.isNotEmpty()) { c += "v.abiti IN (${s.abiti.joinToString(",") { "?" }})"; arg.addAll(s.abiti) }
+        if (s.capi.isNotEmpty()) { c += "v.capo IN (${s.capi.joinToString(",") { "?" }})"; arg.addAll(s.capi) }
         s.disco?.let { c += "f.cartella = ?"; arg += it }
         s.album?.let { c += "f.album = ?"; arg += it }
         when (s.gps) { true -> c += "f.lat IS NOT NULL"; false -> c += "f.lat IS NULL"; null -> {} }
