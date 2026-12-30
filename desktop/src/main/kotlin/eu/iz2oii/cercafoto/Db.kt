@@ -481,24 +481,87 @@ object Db {
     }
 
     /** Volti fuori dai gruppi: [tipi] 0 = mai raggruppati, 1 = tolti a mano, 2 = soli in un gruppo; per somiglianza a [rif] o dal più grande */
-    fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int): List<Proposta> {
+    private fun doveCategorie(tipi: Set<Int>): String? {
         val cond = ArrayList<String>()
         if (0 in tipi) cond += "v.persona_id = 0"
         if (1 in tipi) cond += "v.persona_id = $ESCLUSO"
-        if (2 in tipi) cond += "v.persona_id IN (SELECT id FROM persona WHERE foto <= 1 AND (nome IS NULL OR nome = ''))"
-        if (cond.isEmpty()) { totaleProposte = 0; return emptyList() }
-        val dove = "(" + cond.joinToString(" OR ") + ") AND v.emb IS NOT NULL"
+        if (2 in tipi) cond += "v.persona_id IN (SELECT id FROM persona WHERE nome IS NULL OR nome = '')"
+        if (cond.isEmpty()) return null
+        return "(" + cond.joinToString(" OR ") + ") AND v.emb IS NOT NULL AND f.video_id = 0"
+    }
+
+    private fun doveSetaccio(s: Setaccio, arg: MutableList<Any?>): String {
+        val c = ArrayList<String>()
+        val leggibile = "(v.area >= 0.003 OR v.sesso IS NOT NULL OR v.eta_min IS NOT NULL)"
+        when (s.sesso) {
+            "donna" -> c += "$leggibile AND IFNULL(v.sesso, v.maschio) < 0.4"
+            "uomo" -> c += "$leggibile AND IFNULL(v.sesso, v.maschio) > 0.6"
+        }
+        s.etaMin?.let { c += "$leggibile AND IFNULL(v.eta_max, v.eta) >= $it" }
+        s.etaMax?.let { c += "$leggibile AND IFNULL(v.eta_min, v.eta) <= $it" }
+        if (s.capelli.isNotEmpty()) { c += "v.capelli IN (${s.capelli.joinToString(",") { "?" }})"; arg += s.capelli }
+        if (s.abiti.isNotEmpty()) { c += "v.abiti IN (${s.abiti.joinToString(",") { "?" }})"; arg += s.abiti }
+        if (s.capi.isNotEmpty()) { c += "v.capo IN (${s.capi.joinToString(",") { "?" }})"; arg += s.capi }
+        s.disco?.let { c += "f.cartella = ?"; arg += it }
+        s.album?.let { c += "f.album = ?"; arg += it }
+        when (s.gps) { true -> c += "f.lat IS NOT NULL"; false -> c += "f.lat IS NULL"; null -> {} }
+        s.luogo?.let { c += "f.luogo = $it" }
+        for (a in s.accessori) { c += "(';' || IFNULL(f.etichette, '')) LIKE ?"; arg += "%;$a:%" }
+        if (s.nitidi) c += "v.area >= 0.006"
+        s.daAnno?.let { c += "f.data >= ${java.util.GregorianCalendar(it, 0, 1).timeInMillis}" }
+        s.aAnno?.let { c += "f.data < ${java.util.GregorianCalendar(it + 1, 0, 1).timeInMillis}" }
+        return if (c.isEmpty()) "" else " AND " + c.joinToString(" AND ")
+    }
+
+    class OpzioniSetaccio(val dischi: List<Pair<String, Int>>, val album: List<Pair<String, Int>>, val luoghi: List<Pair<Int, Int>>,
+                          val capelli: List<Pair<String, Int>>, val abiti: List<Pair<String, Int>>, val capi: List<Pair<String, Int>>,
+                          val accessori: List<Pair<String, Int>>, val anni: IntRange?)
+
+    fun opzioniSetaccio(tipi: Set<Int>, disco: String?): OpzioniSetaccio? {
+        val base = doveCategorie(tipi) ?: return null
+        val da = "FROM volto v JOIN foto f ON f.id = v.foto_id WHERE $base"
+        fun conta(col: String, extra: String = "", vararg a: Any?): List<Pair<String, Int>> {
+            val l = ArrayList<Pair<String, Int>>()
+            q("SELECT $col, COUNT(*) $da $extra GROUP BY 1 ORDER BY 2 DESC LIMIT 120", *a) { r -> r.getString(1)?.takeIf { it.isNotBlank() }?.let { l += it to r.getInt(2) } }
+            return l
+        }
+        val dischi = conta("f.cartella", "AND f.cartella IS NOT NULL")
+        val album = if (disco == null) conta("f.album") else conta("f.album", "AND f.cartella = ?", disco)
+        val luoghi = ArrayList<Pair<Int, Int>>()
+        q("SELECT f.luogo, COUNT(*) $da AND f.luogo <> 0 GROUP BY 1 ORDER BY 2 DESC LIMIT 60") { luoghi += it.getInt(1) to it.getInt(2) }
+        val capelli = conta("v.capelli", "AND v.capelli IS NOT NULL")
+        val abiti = conta("v.abiti", "AND v.abiti IS NOT NULL")
+        val capi = conta("v.capo", "AND v.capo IS NOT NULL")
+        val acc = HashMap<String, Int>()
+        q("SELECT f.etichette $da AND f.etichette IS NOT NULL") { r ->
+            val e = r.getString(1) ?: return@q
+            for (k in ACCESSORI.keys) if (e.startsWith("$k:") || e.contains(";$k:")) acc[k] = (acc[k] ?: 0) + 1
+        }
+        var anni: IntRange? = null
+        q("SELECT MIN(f.data), MAX(f.data) $da AND f.data > 0") { r ->
+            val a = r.getLong(1); val b = r.getLong(2)
+            if (a > 0) { val y = { ms: Long -> java.util.Calendar.getInstance().apply { timeInMillis = ms }.get(java.util.Calendar.YEAR) }; anni = y(a)..y(b) }
+        }
+        return OpzioniSetaccio(dischi, album, luoghi, capelli, abiti, capi, acc.entries.sortedByDescending { it.value }.map { it.key to it.value }, anni)
+    }
+
+    fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int, setaccio: Setaccio = Setaccio()): List<Proposta> {
+        val base = doveCategorie(tipi) ?: run { totaleProposte = 0; return emptyList() }
+        val arg = ArrayList<Any?>()
+        val dove = base + doveSetaccio(setaccio, arg)
+        val da = "FROM volto v JOIN foto f ON f.id = v.foto_id WHERE $dove"
+        val a = arg.toTypedArray()
         var centro: FloatArray? = null
         if (rif != null) q("SELECT emb FROM volto WHERE id = ? AND emb IS NOT NULL", rif) { centro = it.getBytes(1).toFloats() }
         val c = centro
         if (c == null) {
-            var n = 0; q("SELECT COUNT(*) FROM volto v WHERE $dove") { n = it.getInt(1) }; totaleProposte = n
-            val ids = LinkedHashMap<Long, Float>(); q("SELECT v.id FROM volto v WHERE $dove ORDER BY v.area DESC LIMIT $quanti") { ids[it.getLong(1)] = 0f }
+            var n = 0; q("SELECT COUNT(*) $da", *a) { n = it.getInt(1) }; totaleProposte = n
+            val ids = LinkedHashMap<Long, Float>(); q("SELECT v.id $da ORDER BY v.area DESC LIMIT $quanti", *a) { ids[it.getLong(1)] = 0f }
             val per = proposteDa(ids).associateBy { it.voltoId }
             return ids.keys.mapNotNull { per[it] }
         }
         val migliori = java.util.PriorityQueue<Pair<Float, Long>>(compareBy { it.first }); var tot = 0
-        q("SELECT v.id, v.emb FROM volto v WHERE $dove") { tot++; migliori.add(dot(c, it.getBytes(2).toFloats()) to it.getLong(1)); if (migliori.size > quanti) migliori.poll() }
+        q("SELECT v.id, v.emb $da", *a) { tot++; migliori.add(dot(c, it.getBytes(2).toFloats()) to it.getLong(1)); if (migliori.size > quanti) migliori.poll() }
         totaleProposte = tot
         return proposteDa(migliori.associate { it.second to it.first }).sortedByDescending { it.sim }
     }
@@ -712,3 +775,36 @@ object Db {
 
 
 fun cerchieDa(s: String?): List<String> = s?.split('|')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+
+
+/** Filtri del setaccio dei volti senza nome (null / vuoto = qualsiasi) */
+data class Setaccio(
+    val sesso: String? = null,
+    val etaMin: Int? = null, val etaMax: Int? = null,
+    val capelli: Set<String> = emptySet(),
+    val abiti: Set<String> = emptySet(),
+    /** tipo di capo (riconosciuto sul PC) */
+    val capi: Set<String> = emptySet(),
+    /** URI della cartella esterna; "" = galleria del telefono */
+    val disco: String? = null,
+    val album: String? = null,
+    val gps: Boolean? = null,
+    val luogo: Int? = null,
+    /** etichette della foto (chiavi inglesi di ML Kit), vedi [ACCESSORI] */
+    val accessori: Set<String> = emptySet(),
+    /** solo volti grandi e nitidi */
+    val nitidi: Boolean = false,
+    val daAnno: Int? = null, val aAnno: Int? = null,
+) {
+    val attivi get() = listOf(sesso != null, etaMin != null || etaMax != null, capelli.isNotEmpty(), abiti.isNotEmpty(), capi.isNotEmpty(), disco != null, album != null,
+        gps != null, luogo != null, accessori.isNotEmpty(), nitidi, daAnno != null || aAnno != null).count { it }
+}
+
+/** accessori e capi riconoscibili dalle etichette della foto (sono della foto intera, non del singolo volto) */
+val ACCESSORI = linkedMapOf(
+    "Sunglasses" to "occhiali da sole", "Glasses" to "occhiali", "Goggles" to "occhialini/maschera", "Hat" to "cappello", "Cap" to "cappellino",
+    "Beanie" to "berretto", "Helmet" to "casco", "Scarf" to "sciarpa", "Tie" to "cravatta", "Bow tie" to "papillon", "Jewelry" to "gioielli",
+    "Necklace" to "collana", "Earrings" to "orecchini", "Watch" to "orologio", "Handbag" to "borsetta", "Bag" to "borsa", "Backpack" to "zaino",
+    "Headphones" to "cuffie", "Umbrella" to "ombrello", "Mask" to "mascherina", "Veil" to "velo", "Tattoo" to "tatuaggio", "Swimwear" to "costume da bagno",
+    "Bikini" to "bikini", "Suit" to "abito/completo", "Uniform" to "divisa", "Jacket" to "giacca", "Dress" to "vestito",
+)

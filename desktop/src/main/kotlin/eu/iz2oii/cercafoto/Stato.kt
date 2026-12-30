@@ -230,7 +230,10 @@ object Stato {
     suspend fun dubbi(personaId: Long, rigore: Float, quanti: Int, ancheConfermati: Boolean) = withContext(Dispatchers.IO) {
         runCatching { Db.dubbi(personaId, (Impostazioni.soglia - 0.05f) + 0.3f * rigore, quanti, ancheConfermati) }.getOrDefault(emptyList())
     }
-    suspend fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int) = withContext(Dispatchers.IO) { runCatching { Db.fuoriGruppi(tipi, rif, quanti) }.getOrDefault(emptyList()) }
+    suspend fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int, setaccio: Setaccio = Setaccio()) = withContext(Dispatchers.IO) {
+        runCatching { Db.fuoriGruppi(tipi, rif, quanti, setaccio) }.getOrElse { Registro.scrivi("Setaccio", it); emptyList() }
+    }
+    suspend fun opzioniSetaccio(tipi: Set<Int>, disco: String?) = withContext(Dispatchers.IO) { runCatching { Db.opzioniSetaccio(tipi, disco) }.getOrNull() }
     fun assegnaVolti(volti: List<Long>, personaId: Long) = op { Db.assegnaVolti(volti, personaId) }
     fun spostaVolti(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = op { Db.spostaVolti(volti, personaId, nuovoNome, daRifiutare) }
     fun togliVolti(volti: List<Long>, personaId: Long) = op { Db.togliVolti(volti, personaId) }

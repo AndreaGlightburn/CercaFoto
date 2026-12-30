@@ -175,27 +175,33 @@ fun DialogoFuoriGruppi(chiudi: () -> Unit) {
     var nuova by remember { mutableStateOf(false) }
     var grande by remember { mutableStateOf<Db.Proposta?>(null) }
     var fatti by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tipi, rif, quanti) { lista = null; sel = emptySet(); lista = Stato.fuoriGruppi(tipi, rif?.voltoId, quanti) }
+    var setaccio by remember { mutableStateOf(Setaccio()) }
+    var filtri by remember { mutableStateOf(false) }
+    LaunchedEffect(tipi, rif, quanti, setaccio) { lista = null; sel = emptySet(); lista = Stato.fuoriGruppi(tipi, rif?.voltoId, quanti, setaccio) }
     fun via(ids: Set<Long>) { lista = lista?.filter { it.voltoId !in ids }; sel = sel - ids }
     Dialog(chiudi, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(0.92f), shape = MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxSize().padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
-                    Text("Volti fuori dai gruppi", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text("Setaccio volti senza nome", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 }
                 if (sel.isEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         FilterChip(0 in tipi, { tipi = if (0 in tipi) tipi - 0 else tipi + 0 }, label = { Text("Mai raggruppati") })
                         FilterChip(1 in tipi, { tipi = if (1 in tipi) tipi - 1 else tipi + 1 }, label = { Text("Tolti dai gruppi") })
-                        FilterChip(2 in tipi, { tipi = if (2 in tipi) tipi - 2 else tipi + 2 }, label = { Text("Soli in un gruppo") })
-                        Spacer(Modifier.width(16.dp))
+                        FilterChip(2 in tipi, { tipi = if (2 in tipi) tipi - 2 else tipi + 2 }, label = { Text("Gruppi senza nome") })
+                        Spacer(Modifier.width(12.dp))
+                        Button({ filtri = true }) { Text(if (setaccio.attivi == 0) "Filtri…" else "Filtri (${setaccio.attivi})") }
+                        if (setaccio.attivi > 0) TextButton({ setaccio = Setaccio() }) { Text("Togli filtri") }
+                        Spacer(Modifier.width(12.dp))
                         rif?.let { r ->
                             VoltoMini(r.voltoId, 36.dp)
                             Text("  ordinati per somiglianza a questo volto", style = MaterialTheme.typography.bodySmall)
                             TextButton({ rif = null }) { Text("Togli") }
                         }
                     }
+                    if (setaccio.attivi > 0) Text(descriviSetaccio(setaccio), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                     if (rif == null) Text("Dal volto più grande. Doppio clic su un volto per la foto intera e «Simili a questo», che li ordina per somiglianza. " +
                         "Clic lungo per selezionarne più di uno e assegnarli.", style = MaterialTheme.typography.bodySmall)
                 } else Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -228,7 +234,7 @@ fun DialogoFuoriGruppi(chiudi: () -> Unit) {
                                                 Icon(Icons.Default.CheckCircle, null, tint = Color.White)
                                             }
                                         }
-                                        Text((if (rif != null) "${(x.sim * 100).toInt()}% · " else "") + if (x.scartato) "tolto" else if (x.gruppo == 0L) "libero" else "solo",
+                                        Text((if (rif != null) "${(x.sim * 100).toInt()}% · " else "") + if (x.scartato) "tolto" else if (x.gruppo == 0L) "libero" else "in gruppo",
                                             style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
@@ -250,6 +256,7 @@ fun DialogoFuoriGruppi(chiudi: () -> Unit) {
             confirmButton = { TextButton({ rif = x; grande = null }) { Text("Simili a questo") } },
             dismissButton = { TextButton({ sel = setOf(x.voltoId); grande = null; scegli = true }) { Text("Assegna a…") } })
     }
+    if (filtri) DialogoFiltriSetaccio(tipi, setaccio, { filtri = false }) { setaccio = it; quanti = 150 }
     if (scegli) DialogoScegliPersona("Di chi sono questi ${sel.size} volti?", persone, null, emptyMap(), { scegli = false },
         extra = { TextButton({ scegli = false; nuova = true }) { Text("Crea una nuova persona…") } }) { dest ->
         Stato.assegnaVolti(sel.toList(), dest.id); fatti += sel.size; via(sel); scegli = false

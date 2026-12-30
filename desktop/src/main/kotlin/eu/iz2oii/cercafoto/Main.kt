@@ -683,7 +683,7 @@ fun SchermataPersone(apri: (Long) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Persone", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             OutlinedButton({ riorganizza = true }) { Text("Sensibilità volti e riorganizza…") }
-            OutlinedButton({ fuoriGruppi = true }) { Text("Volti fuori dai gruppi") }
+            OutlinedButton({ fuoriGruppi = true }) { Text("Setaccio volti") }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
             OutlinedTextField(cerca, { v.cerca = it }, Modifier.width(320.dp), singleLine = true, placeholder = { Text("Cerca un nome") }, leadingIcon = { Icon(Icons.Default.Search, null) })
