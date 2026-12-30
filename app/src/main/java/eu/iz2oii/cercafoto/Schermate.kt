@@ -1892,11 +1892,9 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
                     Text("${sel.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     TextButton({ vm.confermaProposte(sel.toList(), p.id); confermate += sel.size; togli(sel) }) { Text("✓") }
                     TextButton({ nonVoltiD = true }) { Text("Non volti") }
-                    TextButton({ nonVoltiD = true }) { Text("Non volti") }
                     TextButton({ nuova = true }) { Text("Nuova…") }
                     Button({ scegli = true }) { Text("Sposta in…") }
                 }
-                if (nonVoltiD) DialogoNonVolto(vm, sel.size, { nonVoltiD = false }) { c -> vm.nonVolti(sel.toList(), c); via(sel); nonVoltiD = false }
                 if (nonVoltiD) DialogoNonVolto(vm, sel.size, { nonVoltiD = false }) { c -> vm.nonVolti(sel.toList(), c); togli(sel); nonVoltiD = false }
                 if (sel.isEmpty()) Column(Modifier.padding(horizontal = 16.dp)) {
                     Text("Ampiezza della ricerca: " + when { ampiezza < 0.25f -> "solo molto simili"; ampiezza < 0.55f -> "normale"; ampiezza < 0.8f -> "larga"; else -> "molto larga (più errori)" },
@@ -2151,9 +2149,11 @@ fun DialogoVerifica(vm: AppVM, p: Persona, chiudi: () -> Unit) {
                     Text("${sel.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     TextButton({ vm.togliVolti(sel.toList(), p.id); tolte += sel.size; via(sel) }) { Text("Togli", color = MaterialTheme.colorScheme.error) }
                     TextButton({ vm.confermaVolti(sel.toList(), p.id); via(sel) }) { Text("✓") }
+                    TextButton({ nonVoltiD = true }) { Text("Non volti") }
                     TextButton({ nuova = true }) { Text("Nuova…") }
                     Button({ scegli = true }) { Text("Sposta in…") }
                 }
+                if (nonVoltiD) DialogoNonVolto(vm, sel.size, { nonVoltiD = false }) { c -> vm.nonVolti(sel.toList(), c); via(sel); nonVoltiD = false }
                 val l = lista
                 when {
                     l == null -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp)); Text("  Confronto i volti del gruppo…") }
