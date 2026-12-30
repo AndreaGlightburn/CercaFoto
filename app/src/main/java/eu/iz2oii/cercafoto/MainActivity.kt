@@ -58,11 +58,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val ctx = LocalContext.current
             val scuro = isSystemInDarkTheme()
+            // margine della barra di navigazione letto dalla finestra principale: nei dialoghi a tutto schermo non arriva
+            val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            androidx.compose.runtime.CompositionLocalProvider(LocalMargineBasso provides nav) {
             MaterialTheme(colorScheme = if (scuro) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)) {
                 Surface(Modifier.fillMaxSize()) { App() }
             }
         }
-    }
+        }
+        }
 
     /** Android chiede memoria: si svuotano le cache; se l'app non è in vista anche l'elenco delle foto (si ricarica al ritorno) */
     override fun onTrimMemory(level: Int) {

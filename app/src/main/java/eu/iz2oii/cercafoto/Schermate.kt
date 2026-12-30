@@ -1876,7 +1876,7 @@ fun DialogoProposte(vm: AppVM, p: Persona, chiudi: () -> Unit) {
     fun togli(ids: Set<Long>) { lista = lista?.filter { it.voltoId !in ids }; sel = sel - ids }
     androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().padding(bottom = LocalMargineBasso.current)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
                     Text("È ${p.nome ?: "questa persona"}?", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -2003,7 +2003,7 @@ fun DialogoDoppioni(vm: AppVM, chiudi: () -> Unit) {
     fun principaleDi(i: Int, g: List<Db.Doppio>) = scelte[i] ?: (g.firstOrNull { it.cartella == null } ?: g.first()).id
     androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().padding(bottom = LocalMargineBasso.current)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
                     Text("Foto doppie", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -2119,7 +2119,7 @@ fun DialogoVerifica(vm: AppVM, p: Persona, chiudi: () -> Unit) {
     fun via(ids: Set<Long>) { lista = lista?.filter { it.voltoId !in ids }; sel = sel - ids }
     androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().padding(bottom = LocalMargineBasso.current)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
                     Text("Sono davvero ${p.nome ?: "questa persona"}?", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -2228,7 +2228,7 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
     fun via(ids: Set<Long>) { lista = lista?.filter { it.voltoId !in ids }; sel = sel - ids }
     androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().padding(bottom = LocalMargineBasso.current)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
                     Text("Setaccio volti senza nome", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -2581,7 +2581,7 @@ fun DialogoFiltriSetaccio(vm: AppVM, tipi: Set<Int>, iniziale: Setaccio, chiudi:
     val op by produceState<Db.OpzioniSetaccio?>(null, tipi, s.disco) { value = vm.opzioniSetaccio(tipi, s.disco) }
     androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().padding(bottom = LocalMargineBasso.current)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
                     Text("Filtri del setaccio", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -2629,7 +2629,8 @@ fun DialogoFiltriSetaccio(vm: AppVM, tipi: Set<Int>, iniziale: Setaccio, chiudi:
                     TitoloSetaccio("Disco o memoria di provenienza")
                     FlowRow {
                         SceltaSetaccio(s.disco == null, "Tutti") { s = s.copy(disco = null, album = null) }
-                        for ((k, n) in (o?.dischi ?: emptyList())) SceltaSetaccio(s.disco == k, (if (k.isEmpty()) "Galleria del telefono" else nomeCartella(k)) + " ($n)") { s = s.copy(disco = k, album = null) }
+                        val nomi = nomiUnivoci((o?.dischi ?: emptyList()).map { it.first })
+                        for ((k, n) in (o?.dischi ?: emptyList())) SceltaSetaccio(s.disco == k, (nomi[k] ?: k) + " ($n)") { s = s.copy(disco = k, album = null) }
                     }
                     TitoloSetaccio("Cartella")
                     var tutteCartelle by remember { mutableStateOf(false) }
@@ -2677,3 +2678,17 @@ fun DialogoFiltriSetaccio(vm: AppVM, tipi: Set<Int>, iniziale: Setaccio, chiudi:
 
 @Composable private fun TitoloSetaccio(t: String) = Text(t, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
 @Composable private fun SceltaSetaccio(on: Boolean, t: String, click: () -> Unit) = FilterChip(on, click, label = { Text(t) }, modifier = Modifier.padding(end = 6.dp))
+
+
+/** margine in basso per la barra di navigazione (fornito da MainActivity) */
+val LocalMargineBasso = androidx.compose.runtime.staticCompositionLocalOf { 0.dp }
+
+/** Nomi dei dischi distinguibili: se due hanno lo stesso nome (es. quattro «Lexar») si aggiunge il loro codice */
+fun nomiUnivoci(alberi: List<String>): Map<String, String> {
+    val base = alberi.associateWith { if (it.isEmpty()) "Galleria del telefono" else nomeCartella(it) }
+    val doppi = base.values.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+    return base.mapValues { (k, v) ->
+        if (v !in doppi || k.isEmpty()) v
+        else v + " · " + runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(k)).substringBefore(':') }.getOrDefault("?")
+    }
+}
