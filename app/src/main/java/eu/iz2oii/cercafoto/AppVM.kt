@@ -362,9 +362,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     suspend fun testoFoto(id: Long) = withContext(Dispatchers.IO) { runCatching { db.testoFoto(id) }.getOrDefault("") }
     suspend fun fotoDiPersona(id: Long): List<FotoIdx> = withContext(Dispatchers.IO) { runCatching { db.caricaFoto(id) }.getOrDefault(emptyList()) }
     suspend fun statoVolti() = withContext(Dispatchers.IO) { runCatching { db.statoVolti() }.getOrNull() }
-    suspend fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int): List<Db.Proposta> = withContext(Dispatchers.IO) {
-        runCatching { db.fuoriGruppi(tipi, rif, quanti) }.getOrDefault(emptyList())
+    suspend fun fuoriGruppi(tipi: Set<Int>, rif: Long?, quanti: Int, setaccio: Setaccio = Setaccio()): List<Db.Proposta> = withContext(Dispatchers.IO) {
+        runCatching { db.fuoriGruppi(tipi, rif, quanti, setaccio) }.getOrElse { Registro.scrivi(getApplication(), "Setaccio", it); emptyList() }
     }
+    suspend fun opzioniSetaccio(tipi: Set<Int>, disco: String?) = withContext(Dispatchers.IO) { runCatching { db.opzioniSetaccio(tipi, disco) }.getOrNull() }
     fun confermaProposte(volti: List<Long>, personaId: Long) = op { db.assegnaVolti(volti, personaId) }
     fun spostaProposte(volti: List<Long>, personaId: Long?, nuovoNome: String?, daRifiutare: Long) = op {
         db.spostaProposte(volti, personaId, nuovoNome, daRifiutare)

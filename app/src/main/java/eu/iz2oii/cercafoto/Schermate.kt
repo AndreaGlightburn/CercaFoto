@@ -1067,7 +1067,7 @@ fun SchermataPersone(vm: AppVM, apri: (Long) -> Unit) {
             }
             else -> Row {
                 TextButton({ riorganizza = true }, Modifier.padding(horizontal = 8.dp), enabled = !av.attivo) { Text("Riorganizza volti senza nome…") }
-                TextButton({ fuori = true }) { Text("Volti fuori dai gruppi") }
+                TextButton({ fuori = true }) { Text("Setaccio volti") }
             }
         }
         if (fuori) DialogoFuoriGruppi(vm) { fuori = false }
@@ -2222,21 +2222,28 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
     var nuova by remember { mutableStateOf(false) }
     var grande by remember { mutableStateOf<Db.Proposta?>(null) }
     var fatti by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tipi, rif, quanti, giro) { lista = null; sel = emptySet(); lista = vm.fuoriGruppi(tipi, rif?.voltoId, quanti) }
+    var setaccio by remember { mutableStateOf(Setaccio()) }
+    var filtri by remember { mutableStateOf(false) }
+    LaunchedEffect(tipi, rif, quanti, giro, setaccio) { lista = null; sel = emptySet(); lista = vm.fuoriGruppi(tipi, rif?.voltoId, quanti, setaccio) }
     fun via(ids: Set<Long>) { lista = lista?.filter { it.voltoId !in ids }; sel = sel - ids }
     androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
-                    Text("Volti fuori dai gruppi", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text("Setaccio volti senza nome", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 }
                 if (sel.isEmpty()) {
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         item { FilterChip(0 in tipi, { tipi = if (0 in tipi) tipi - 0 else tipi + 0 }, label = { Text("Mai raggruppati") }) }
                         item { FilterChip(1 in tipi, { tipi = if (1 in tipi) tipi - 1 else tipi + 1 }, label = { Text("Tolti dai gruppi") }) }
-                        item { FilterChip(2 in tipi, { tipi = if (2 in tipi) tipi - 2 else tipi + 2 }, label = { Text("Soli in un gruppo") }) }
+                        item { FilterChip(2 in tipi, { tipi = if (2 in tipi) tipi - 2 else tipi + 2 }, label = { Text("Gruppi senza nome") }) }
                     }
+                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button({ filtri = true }) { Text(if (setaccio.attivi == 0) "Filtri…" else "Filtri (${setaccio.attivi})") }
+                        if (setaccio.attivi > 0) TextButton({ setaccio = Setaccio() }) { Text("Togli filtri") }
+                    }
+                    if (setaccio.attivi > 0) Text(descriviSetaccio(setaccio), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp, 0.dp))
                     if (rif != null) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         VoltoMini(rif!!.voltoId, rif!!.uri, rif!!.l, rif!!.t, rif!!.r, rif!!.b, 40.dp)
                         Text("  Ordinati per somiglianza a questo volto", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -2270,7 +2277,7 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
                                             Icon(Icons.Default.CheckCircle, null, tint = Color.White)
                                         }
                                     }
-                                    Text((if (rif != null) "${(x.sim * 100).toInt()}% · " else "") + if (x.scartato) "tolto" else if (x.gruppo == 0L) "libero" else "solo",
+                                    Text((if (rif != null) "${(x.sim * 100).toInt()}% · " else "") + if (x.scartato) "tolto" else if (x.gruppo == 0L) "libero" else "in gruppo",
                                         style = MaterialTheme.typography.labelSmall)
                                 }
                             }
@@ -2286,6 +2293,7 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
             confirmButton = { TextButton({ rif = x; grande = null }) { Text("Simili a questo") } },
             dismissButton = { TextButton({ sel = setOf(x.voltoId); grande = null; scegli = true }) { Text("Assegna a…") } })
     }
+    if (filtri) DialogoFiltriSetaccio(vm, tipi, setaccio, { filtri = false }) { setaccio = it; quanti = 120 }
     if (scegli) DialogoScegliPersona("Di chi sono questi ${sel.size} volti?", persone, null, emptyMap(), { scegli = false },
         extra = { TextButton({ scegli = false; nuova = true }) { Text("Crea una nuova persona…") } }) { dest ->
         vm.confermaProposte(sel.toList(), dest.id); fatti += sel.size; via(sel); scegli = false
@@ -2547,3 +2555,125 @@ fun DialogoSocial(nome: String?, attuali: List<String>, chiudi: () -> Unit, salv
         confirmButton = { TextButton({ salva(listOf(a, b)); chiudi() }) { Text("Salva") } },
         dismissButton = { TextButton(chiudi) { Text("Annulla") } })
 }
+
+private val CAPELLI_SETACCIO = linkedMapOf("biondo" to "biondi", "castano" to "castani", "nero" to "neri", "rosso" to "rossi", "grigio" to "grigi/bianchi")
+
+fun descriviSetaccio(s: Setaccio): String = listOfNotNull(
+    s.sesso,
+    if (s.etaMin != null || s.etaMax != null) "età ${s.etaMin ?: 0}–${s.etaMax ?: "90+"}" else null,
+    s.capelli.takeIf { it.isNotEmpty() }?.joinToString("/", "capelli ") { CAPELLI_SETACCIO[it] ?: it },
+    s.abiti.takeIf { it.isNotEmpty() }?.joinToString("/", "abiti ") { it },
+    s.capi.takeIf { it.isNotEmpty() }?.joinToString("/") { it },
+    s.disco?.let { if (it.isEmpty()) "galleria del telefono" else nomeCartella(it) },
+    s.album?.let { "cartella $it" },
+    when (s.gps) { true -> "con posizione GPS"; false -> "senza posizione"; null -> null },
+    s.luogo?.let { Luoghi.descrizione(it) ?: "luogo" },
+    s.accessori.takeIf { it.isNotEmpty() }?.joinToString(", ") { ACCESSORI[it] ?: it },
+    if (s.nitidi) "solo volti nitidi" else null,
+    if (s.daAnno != null || s.aAnno != null) "anni ${s.daAnno ?: "…"}–${s.aAnno ?: "…"}" else null,
+).joinToString(" · ")
+
+/** Pannello dei filtri del setaccio: mostra solo i valori che esistono davvero tra i volti scelti, con quanti ce ne sono */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun DialogoFiltriSetaccio(vm: AppVM, tipi: Set<Int>, iniziale: Setaccio, chiudi: () -> Unit, applica: (Setaccio) -> Unit) {
+    var s by remember { mutableStateOf(iniziale) }
+    val op by produceState<Db.OpzioniSetaccio?>(null, tipi, s.disco) { value = vm.opzioniSetaccio(tipi, s.disco) }
+    androidx.compose.ui.window.Dialog(chiudi, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(chiudi) { Icon(Icons.Default.Close, "Chiudi") }
+                    Text("Filtri del setaccio", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton({ s = Setaccio() }) { Text("Azzera") }
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                    val o = op
+                    if (o == null) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp)); Text("  Guardo cosa c'è…") }
+                    TitoloSetaccio("Sesso")
+                    FlowRow {
+                        SceltaSetaccio(s.sesso == null, "Tutti") { s = s.copy(sesso = null) }
+                        SceltaSetaccio(s.sesso == "donna", "Donna") { s = s.copy(sesso = "donna") }
+                        SceltaSetaccio(s.sesso == "uomo", "Uomo") { s = s.copy(sesso = "uomo") }
+                    }
+                    TitoloSetaccio("Età: " + if (s.etaMin == null && s.etaMax == null) "qualsiasi" else "${s.etaMin ?: 0}–${s.etaMax ?: 90}" + if (s.etaMax == null) "+" else "")
+                    RangeSlider((s.etaMin ?: 0).toFloat()..(s.etaMax ?: 90).toFloat(), { r ->
+                        val a = r.start.toInt(); val b = r.endInclusive.toInt()
+                        s = s.copy(etaMin = a.takeIf { it > 0 }, etaMax = b.takeIf { it < 90 })
+                    }, valueRange = 0f..90f, steps = 17)
+                    Text("Età e sesso valgono solo sui volti abbastanza grandi o corretti a mano: le stime sono approssimative.", style = MaterialTheme.typography.bodySmall)
+                    TitoloSetaccio("Capelli")
+                    FlowRow {
+                        for ((k, n) in (o?.capelli ?: CAPELLI_SETACCIO.keys.map { it to 0 })) SceltaSetaccio(k in s.capelli, (CAPELLI_SETACCIO[k] ?: k) + if (n > 0) " ($n)" else "") {
+                            s = s.copy(capelli = if (k in s.capelli) s.capelli - k else s.capelli + k)
+                        }
+                    }
+                    TitoloSetaccio("Colore degli abiti")
+                    FlowRow {
+                        for ((k, n) in (o?.abiti ?: Colori.NOMI.map { it to 0 })) SceltaSetaccio(k in s.abiti, k + if (n > 0) " ($n)" else "") {
+                            s = s.copy(abiti = if (k in s.abiti) s.abiti - k else s.abiti + k)
+                        }
+                    }
+                    if (!o?.capi.isNullOrEmpty()) {
+                        TitoloSetaccio("Capo")
+                        FlowRow { for ((k, n) in o!!.capi) SceltaSetaccio(k in s.capi, "$k ($n)") { s = s.copy(capi = if (k in s.capi) s.capi - k else s.capi + k) } }
+                    }
+                    TitoloSetaccio("Accessori nella foto")
+                    if (o != null && o.accessori.isEmpty()) Text("Nessun accessorio riconosciuto tra questi volti.", style = MaterialTheme.typography.bodySmall)
+                    FlowRow {
+                        for ((k, n) in (o?.accessori ?: emptyList())) SceltaSetaccio(k in s.accessori, (ACCESSORI[k] ?: k) + " ($n)") {
+                            s = s.copy(accessori = if (k in s.accessori) s.accessori - k else s.accessori + k)
+                        }
+                    }
+                    Text("Sono riconosciuti sulla foto intera: con più persone l'accessorio può essere di un'altra.", style = MaterialTheme.typography.bodySmall)
+                    TitoloSetaccio("Disco o memoria di provenienza")
+                    FlowRow {
+                        SceltaSetaccio(s.disco == null, "Tutti") { s = s.copy(disco = null, album = null) }
+                        for ((k, n) in (o?.dischi ?: emptyList())) SceltaSetaccio(s.disco == k, (if (k.isEmpty()) "Galleria del telefono" else nomeCartella(k)) + " ($n)") { s = s.copy(disco = k, album = null) }
+                    }
+                    TitoloSetaccio("Cartella")
+                    var tutteCartelle by remember { mutableStateOf(false) }
+                    val cartelle = o?.album ?: emptyList()
+                    FlowRow {
+                        SceltaSetaccio(s.album == null, "Tutte") { s = s.copy(album = null) }
+                        for ((k, n) in if (tutteCartelle) cartelle else cartelle.take(15)) SceltaSetaccio(s.album == k, "$k ($n)") { s = s.copy(album = k) }
+                    }
+                    if (cartelle.size > 15) TextButton({ tutteCartelle = !tutteCartelle }) { Text(if (tutteCartelle) "Meno cartelle" else "Tutte le ${cartelle.size} cartelle") }
+                    TitoloSetaccio("Posizione GPS")
+                    FlowRow {
+                        SceltaSetaccio(s.gps == null && s.luogo == null, "Indifferente") { s = s.copy(gps = null, luogo = null) }
+                        SceltaSetaccio(s.gps == true && s.luogo == null, "Con posizione") { s = s.copy(gps = true, luogo = null) }
+                        SceltaSetaccio(s.gps == false, "Senza posizione") { s = s.copy(gps = false, luogo = null) }
+                    }
+                    val luoghi = o?.luoghi ?: emptyList()
+                    if (luoghi.isNotEmpty()) {
+                        Text("Località:", style = MaterialTheme.typography.bodySmall)
+                        FlowRow {
+                            for ((k, n) in luoghi.take(30)) SceltaSetaccio(s.luogo == k, (Luoghi.descrizione(k) ?: "luogo $k") + " ($n)") { s = s.copy(luogo = if (s.luogo == k) null else k, gps = null) }
+                        }
+                    }
+                    val anni = o?.anni
+                    if (anni != null && anni.first < anni.last) {
+                        TitoloSetaccio("Anno dello scatto: " + if (s.daAnno == null && s.aAnno == null) "qualsiasi" else "${s.daAnno ?: anni.first}–${s.aAnno ?: anni.last}")
+                        RangeSlider((s.daAnno ?: anni.first).toFloat()..(s.aAnno ?: anni.last).toFloat(), { r ->
+                            val x = r.start.toInt(); val y = r.endInclusive.toInt()
+                            s = s.copy(daAnno = x.takeIf { it > anni.first }, aAnno = y.takeIf { it < anni.last })
+                        }, valueRange = anni.first.toFloat()..anni.last.toFloat(), steps = (anni.last - anni.first - 1).coerceAtLeast(0))
+                    }
+                    TitoloSetaccio("Qualità")
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { s = s.copy(nitidi = !s.nitidi) }) {
+                        Checkbox(s.nitidi, { s = s.copy(nitidi = it) }); Text("Solo volti grandi e nitidi")
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton(chiudi) { Text("Annulla") }
+                    Button({ applica(s); chiudi() }) { Text("Setaccia") }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun TitoloSetaccio(t: String) = Text(t, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+@Composable private fun SceltaSetaccio(on: Boolean, t: String, click: () -> Unit) = FilterChip(on, click, label = { Text(t) }, modifier = Modifier.padding(end = 6.dp))
