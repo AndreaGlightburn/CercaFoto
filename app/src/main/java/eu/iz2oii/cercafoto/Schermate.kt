@@ -2259,8 +2259,8 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
                         VoltoMini(rif!!.voltoId, rif!!.uri, rif!!.l, rif!!.t, rif!!.r, rif!!.b, 40.dp)
                         Text("  Ordinati per somiglianza a questo volto", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         TextButton({ rif = null }) { Text("Togli") }
-                    } else Text("Dal volto più grande. Tocca un volto: «Simili a questo» li ordina per somiglianza, così trovi insieme le foto della stessa persona. " +
-                        "Tieni premuto per selezionarne più di uno e assegnarli.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp, 0.dp))
+                    } else Text("Dal volto più grande. Tocca un volto: «Simili a questo» li ordina per somiglianza, così trovi insieme le foto della stessa persona; da lì anche «Non è un volto…». " +
+                        "Tieni premuto per selezionarne più di uno e assegnarli o segnarli come non volti.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp, 0.dp))
                 } else Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ sel = emptySet() }) { Icon(Icons.Default.Close, "Annulla selezione") }
                     Text("${sel.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
@@ -2305,9 +2305,24 @@ fun DialogoFuoriGruppi(vm: AppVM, chiudi: () -> Unit) {
     }
     grande?.let { x ->
         AlertDialog(onDismissRequest = { grande = null },
-            text = { coil.compose.AsyncImage(x.uri, null, Modifier.fillMaxWidth().heightIn(max = 480.dp), contentScale = ContentScale.Fit) },
-            confirmButton = { TextButton({ rif = x; grande = null }) { Text("Simili a questo") } },
-            dismissButton = { TextButton({ sel = setOf(x.voltoId); grande = null; scegli = true }) { Text("Assegna a…") } })
+            text = { Column {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                    VoltoMini(x.voltoId, x.uri, x.l, x.t, x.r, x.b, 48.dp)
+                    Text("  Il riquadro scelto in questa foto", style = MaterialTheme.typography.bodySmall)
+                }
+                coil.compose.AsyncImage(x.uri, null, Modifier.fillMaxWidth().heightIn(max = 420.dp), contentScale = ContentScale.Fit)
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(Modifier.padding(top = 8.dp)) {
+                    TextButton({ rif = x; grande = null }) { Text("Simili a questo") }
+                    if (x.gruppo == Db.NON_VOLTO) TextButton({ vm.ripristinaVolti(listOf(x.voltoId)); via(setOf(x.voltoId)); grande = null }) { Text("È un volto") }
+                    else {
+                        TextButton({ sel = setOf(x.voltoId); grande = null; scegli = true }) { Text("Assegna a…") }
+                        TextButton({ sel = setOf(x.voltoId); grande = null; nonVolti = true }) { Text("Non è un volto…", color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            } },
+            confirmButton = {},
+            dismissButton = { TextButton({ grande = null }) { Text("Chiudi") } })
     }
     if (filtri) DialogoFiltriSetaccio(vm, tipi, setaccio, { filtri = false }) { setaccio = it; quanti = 120 }
     if (nonVolti) DialogoNonVolto(vm, sel.size, { nonVolti = false }) { cosa -> vm.nonVolti(sel.toList(), cosa); via(sel); nonVolti = false }
